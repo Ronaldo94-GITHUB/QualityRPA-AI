@@ -1,0 +1,85 @@
+{
+  "name": "QualityRPA AI V1.0",
+  "nodes": [
+    {
+      "id": "8e4e55b1-9b31-4a22-8001-000000000001",
+      "name": "Receber Ocorrencia",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "qualityrpa-v1",
+        "responseMode": "lastNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "8e4e55b1-9b31-4a22-8001-000000000002",
+      "name": "Processar com Python",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        288,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8000/processar",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "4ac315cc-f9e8-473b-a50c-9044dd972718",
+      "name": "Send an Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        512,
+        0
+      ],
+      "parameters": {
+        "fromEmail": "sender@example.com",
+        "toEmail": "recipient@example.com",
+        "subject": "={{ $json.assunto }}",
+        "emailFormat": "text",
+        "text": "={{ $json.mensagem }}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Receber Ocorrencia": {
+      "main": [
+        [
+          {
+            "node": "Processar com Python",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Processar com Python": {
+      "main": [
+        [
+          {
+            "node": "Send an Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}
