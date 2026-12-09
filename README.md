@@ -3,6 +3,16 @@
 Quality management and workflow automation using Python,
 FastAPI, n8n and SMTP.
 
+**QualityRPA AI — Automação Inteligente de Processos da Qualidade**
+
+Desenvolvimento de uma solução de automação de processos utilizando Python, FastAPI e n8n, voltada ao processamento de ocorrências de qualidade, validação de dados, geração de protocolos e envio automático de notificações por e-mail via SMTP.
+
+Implementação de testes automatizados, homologação end-to-end, documentação técnica, controle de versão e publicação da release v1.0.0 no GitHub.
+
+**Tecnologias:** Python, FastAPI, n8n, Pydantic, REST API, SMTP, Pytest e Git.
+
+**GitHub:** github.com/Ronaldo94-GITHUB/QualityRPA-AI
+
 ## Overview
 
 QualityRPA automates quality incident processing and
