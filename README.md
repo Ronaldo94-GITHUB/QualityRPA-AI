@@ -1,123 +1,119 @@
-# AutoTask AI Agent
+# QualityRPA AI V1.0
 
-Um agente de IA avançado para automação de tarefas inteligentes, planejamento e execução.
+Quality management and workflow automation using Python,
+FastAPI, n8n and SMTP.
 
-## 📋 Estrutura do Projeto
+## Overview
 
-```
-autotask-ai-agent/
-├── main.py                      # Ponto de entrada principal
-├── agent/                       # Módulo do agente
-│   ├── planner.py              # Planejador de tarefas
-│   ├── executor.py             # Executor de tarefas
-│   └── memory.py               # Gerenciador de memória
-├── automation/                  # Módulo de automação
-│   ├── file_automation.py       # Automação de arquivos
-│   ├── email_automation.py      # Automação de emails
-│   └── report_automation.py     # Automação de relatórios
-├── ai/                          # Módulo de IA
-│   └── ai_assistant.py          # Assistente de IA
-├── data/                        # Armazenamento de dados
-├── logs/                        # Arquivos de log
-├── output/                      # Saída do agente
-├── requirements.txt             # Dependências Python
-└── README.md                    # Este arquivo
-```
+QualityRPA automates quality incident processing and
+email notifications, reducing repetitive manual tasks.
 
-## 🚀 Inicialização Rápida
+## Architecture
 
-### Pré-requisitos
-- Python 3.8+
-- pip ou conda
+n8n Webhook -> Python FastAPI -> SMTP Email
 
-### Instalação
+## Features
 
-1. Clone ou extraia o projeto:
-```bash
-cd autotask-ai-agent
-```
+- Quality incident registration
+- Input and email validation
+- Unique protocol generation
+- Automatic notification formatting
+- SMTP email delivery
+- Automated API tests
 
-2. Crie um ambiente virtual (opcional mas recomendado):
-```bash
-python -m venv venv
-# No Windows:
-venv\Scripts\activate
-# No Linux/Mac:
-source venv/bin/activate
-```
+## Technologies
 
-3. Instale as dependências:
-```bash
-pip install -r requirements.txt
-```
+- Python 3.12
+- FastAPI
+- Pydantic
+- Uvicorn
+- n8n
+- Gmail SMTP
+- Pytest
 
-### Executar o Agente
+## Project Structure
 
-```bash
-python main.py
-```
+    app/
+        __init__.py
+        main.py
+        processor.py
+    n8n/
+        qualityrpa-public.json
+    tests/
+        test_qualityrpa_api.py
+    requirements.txt
+    README.md
 
-## 📦 Componentes Principais
+## Installation on Windows
 
-### Agent (agent/)
-- **Planner**: Responsável por planejar tarefas complexas
-- **Executor**: Executa os passos planejados
-- **Memory**: Gerencia o estado e histórico do agente
+    python -m venv .venv
+    .venv/Scripts/python.exe -m pip install -r requirements.txt
 
-### Automation (automation/)
-- **FileAutomation**: Operações com arquivos
-- **EmailAutomation**: Envio e gerenciamento de emails
-- **ReportAutomation**: Geração de relatórios
+## Run the API
 
-### AI (ai/)
-- **AIAssistant**: Interface para modelos de IA e análise inteligente
+    .venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
-## 📝 Configuração
+## API Endpoints
 
-Configure as variáveis de ambiente em um arquivo `.env`:
+- GET /health
+- POST /processar
+- GET /docs
 
-```bash
-# .env
-OPENAI_API_KEY=your_key_here
-SMTP_SERVER=smtp.gmail.com
-SMTP_PORT=587
-```
+## n8n Setup
 
-## 📊 Logs
+Install n8n and start the local editor.
 
-Os logs são salvos em `logs/autotask.log` e também exibidos no console.
+    n8n start
 
-## 📂 Diretórios
+Open http://localhost:5678.
 
-- **data/**: Armazenamento de dados e estado do agente
-- **logs/**: Arquivos de log de execução
-- **output/**: Relatórios e saídas geradas pelo agente
+Import n8n/qualityrpa-public.json.
 
-## 🔧 Desenvolvimento
+Configure your own SMTP credentials and replace
+the example sender and recipient addresses.
 
-Para contribuir ou modificar:
+Execute the workflow in test mode.
 
-1. Instale dependências de desenvolvimento:
-```bash
-pip install -r requirements.txt
-pip install pytest black flake8
-```
+## Example Request
 
-2. Format e lint:
-```bash
-black .
-flake8 .
-```
+POST http://127.0.0.1:5678/webhook-test/qualityrpa-v1
 
-3. Execute testes:
-```bash
-pytest
-```
+    {
+      "nome": "Quality Inspector",
+      "email": "recipient@example.com",
+      "setor": "Quality",
+      "tipo_ocorrencia": "Nonconformity",
+      "descricao": "Product outside dimensional tolerance."
+    }
 
-## 📄 Licença
+## Automated Tests
 
-MIT License
+    .venv/Scripts/python.exe -m pytest tests -q
 
-## 👥 Suporte
+## Validation Results
 
-Para problemas ou dúvidas, consulte a documentação ou crie uma issue.
+- API automated tests: 8 passed
+- Webhook integration: PASS
+- Python processing: PASS
+- SMTP acceptance: PASS
+- End-to-end integration: PASS
+
+## Security
+
+SMTP credentials are stored locally in n8n.
+Private workflow exports are excluded from Git.
+The public workflow is inactive by default.
+The demonstration uses a fixed email recipient.
+
+This MVP is intended for local demonstration.
+Production deployment requires authentication,
+authorization and additional security controls.
+
+## Current Scope
+
+Version 1.0 focuses on deterministic workflow automation.
+It does not use an LLM or machine learning model.
+
+## Release
+
+v1.0.0 - Functional MVP
