@@ -139,3 +139,54 @@ def industrial_dashboard():
     return HTMLResponse(Path(__file__).with_name("dashboard.html").read_text(encoding="utf-8"),
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY"})
+
+
+from datetime import datetime
+from typing import Literal
+from fastapi import Query
+from app.industrial_history import HistoryStore
+import sqlite3
+
+HistoryKind = Literal["production", "maintenance", "quality"]
+
+class HistoryEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    kind: HistoryKind
+    sector: str = Field(min_length=1, max_length=100)
+    equipment: str = Field(min_length=1, max_length=100)
+    result: dict
+
+def history_store():
+    path = os.environ.get("QUALITYRPA_HISTORY_PATH")
+    if not path:
+        raise HTTPException(503, "History disabled")
+    try:
+        return HistoryStore(Path(path))
+    except sqlite3.Error:
+        raise HTTPException(503, "History unavailable")
+
+@app.post("/api/v2/historico", status_code=201, dependencies=[Depends(require_integration_key)])
+def save_history(data: HistoryEntry):
+    try:
+        identifier = history_store().save(data.kind, data.sector, data.equipment, data.result)
+        return {"id": identifier, "source": "client_reported", "verified": False}
+    except (ValueError, TypeError):
+        raise HTTPException(422, "Invalid history entry")
+    except sqlite3.Error:
+        raise HTTPException(503, "History unavailable")
+
+@app.get("/api/v2/historico", dependencies=[Depends(require_integration_key)])
+def read_history(kind: HistoryKind | None = None,
+                 sector: str | None = Query(None, max_length=100),
+                 equipment: str | None = Query(None, max_length=100),
+                 start: datetime | None = None, end: datetime | None = None,
+                 limit: int = Query(100, ge=1, le=500)):
+    try:
+        if start and end and start >= end:
+            raise ValueError("Invalid interval")
+        rows = history_store().list(kind, sector, equipment, start, end, limit)
+        return {"records": rows, "source": "client_reported", "verified": False}
+    except (ValueError, TypeError):
+        raise HTTPException(422, "Invalid history filters")
+    except sqlite3.Error:
+        raise HTTPException(503, "History unavailable")
