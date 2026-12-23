@@ -118,3 +118,14 @@ def quality_statistics(data: StatisticsRequest):
         return process_statistics(data.values, data.lsl, data.usl)
     except (ValueError, ArithmeticError):
         raise HTTPException(status_code=422, detail="Invalid statistical sample")
+
+
+from app.industrial_metrics import ProductionInput, MaintenanceInput, production_metrics, maintenance_metrics
+
+@app.post("/api/v2/industrial/producao", dependencies=[Depends(require_integration_key)])
+def industrial_production(data: ProductionInput):
+    return production_metrics(data)
+
+@app.post("/api/v2/industrial/manutencao", dependencies=[Depends(require_integration_key)])
+def industrial_maintenance(data: MaintenanceInput):
+    return maintenance_metrics(data)
