@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>QualityRPA AI</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f5f9;color:#172b42;font:16px system-ui}header{background:#142c46;color:white;padding:24px}main{max-width:1100px;margin:auto;padding:24px}section{background:white;border-radius:12px;padding:20px;margin-bottom:16px}form,.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px}label{display:grid;gap:6px}input,button{font:inherit;padding:10px;border:1px solid #94a3b8;border-radius:6px;width:100%}button{background:#075985;color:white;cursor:pointer}article{background:#eaf2f8;padding:18px;border-radius:8px}strong{display:block;font-size:28px;margin-top:8px}small{color:#475569}
+</style>
+<header><h1>QualityRPA AI V2.0</h1>Inteligência industrial | Demonstração local</header>
+<main><section><label>Chave de integração<input id="key" type="password" autocomplete="off"></label><small>A chave não é armazenada pelo painel. Utilize somente uma chave de teste local.</small></section>
+<section><h2>Produção</h2><form id="production">
+<label>Minutos planejados<input name="planned_minutes" type="number" min="1" value="480" required></label>
+<label>Minutos em operação<input name="running_minutes" type="number" min="0" value="420" required></label>
+<label>Ciclo ideal (min)<input name="ideal_cycle_minutes" type="number" min="0.000001" step="any" value="1" required></label>
+<label>Unidades totais<input name="total_units" type="number" min="0" value="400" required></label>
+<label>Unidades conformes<input name="good_units" type="number" min="0" value="380" required></label>
+<label>Refugo<input name="scrap_units" type="number" min="0" value="20" required></label>
+<button>Calcular produção</button></form><p id="production-status" role="status"></p><div id="production-results" class="cards"></div></section>
+<section><h2>Manutenção</h2><form id="maintenance">
+<label>Horas de operação<input name="operating_hours" type="number" min="0" step="any" value="100" required></label>
+<label>Falhas<input name="failures" type="number" min="0" value="4" required></label>
+<label>Reparos concluídos<input name="completed_repairs" type="number" min="0" value="3" required></label>
+<label>Horas de reparo<input name="repair_hours" type="number" min="0" step="any" value="6" required></label>
+<button>Calcular manutenção</button></form><p id="maintenance-status" role="status"></p><div id="maintenance-results" class="cards"></div></section>
+<section><h2>Engenharia da qualidade</h2><p>FMEA, PDCA, 8D, DMAIC e demais métodos disponíveis na API. Interface específica pendente.</p><a href="/docs">Documentação da API</a></section></main>
+<script>
+const labels={availability_pct:"Disponibilidade (%)",performance_pct:"Performance (%)",quality_pct:"Qualidade (%)",oee_pct:"OEE (%)",scrap_pct:"Refugo (%)",units_per_running_hour:"Unidades/hora",mtbf_hours:"MTBF (h)",mttr_hours:"MTTR (h)"};
+function bind(id,route){const form=document.getElementById(id);form.addEventListener("submit",async event=>{event.preventDefault();const status=document.getElementById(id+"-status"),results=document.getElementById(id+"-results"),button=form.querySelector("button");results.replaceChildren();button.disabled=true;status.textContent="Calculando...";try{const key=document.getElementById("key").value;if(!key)throw Error("Informe a chave de integração.");const payload=Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,Number(v)]));const response=await fetch("/api/v2/industrial/"+route,{method:"POST",headers:{"Content-Type":"application/json","X-API-Key":key},body:JSON.stringify(payload),cache:"no-store"});if(!response.ok)throw Error("Solicitação recusada: HTTP "+response.status);const data=await response.json();for(const [k,v] of Object.entries(data)){if(!Object.hasOwn(labels,k))continue;const card=document.createElement("article"),value=document.createElement("strong");card.textContent=labels[k];value.textContent=v===null?"N/D":Number(v).toLocaleString("pt-BR",{maximumFractionDigits:2});card.append(value);results.append(card)}status.textContent="Calculado. Revisão humana necessária."}catch(error){status.textContent=error.message}finally{button.disabled=false}})}
+bind("production","producao");bind("maintenance","manutencao");
+</script></html>
