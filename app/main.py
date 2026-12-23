@@ -60,3 +60,61 @@ from app.quality_agent import AgentResult, analisar
           operation_id="analisarQualidade")
 def agente_qualidade(ocorrencia: TriageInput):
     return analisar(ocorrencia)
+
+
+from app.quality_methods import FMEAInput, Plano5W2H, calcular_fmea
+from app.continuous_improvement import PDCA, EightD, Ishikawa, FiveWhys, resumo_investigacao
+from app.quality_statistics import DMAIC, pareto, process_statistics
+from pydantic import BaseModel, ConfigDict, Field
+
+class ParetoRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    counts: dict[str, int] = Field(max_length=1000)
+
+class StatisticsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    values: list[float] = Field(min_length=2, max_length=100000)
+    lsl: float
+    usl: float
+
+@app.post("/api/v2/qualidade/fmea", dependencies=[Depends(require_integration_key)])
+def quality_fmea(data: FMEAInput):
+    return calcular_fmea(data)
+
+@app.post("/api/v2/qualidade/5w2h", dependencies=[Depends(require_integration_key)])
+def quality_plan(data: Plano5W2H):
+    return {"registro": data.model_dump(), "revisao_humana": True, "acao_autorizada": False}
+
+@app.post("/api/v2/qualidade/pdca", dependencies=[Depends(require_integration_key)])
+def quality_pdca(data: PDCA):
+    return resumo_investigacao(data)
+
+@app.post("/api/v2/qualidade/8d", dependencies=[Depends(require_integration_key)])
+def quality_8d(data: EightD):
+    return resumo_investigacao(data)
+
+@app.post("/api/v2/qualidade/ishikawa", dependencies=[Depends(require_integration_key)])
+def quality_ishikawa(data: Ishikawa):
+    return resumo_investigacao(data)
+
+@app.post("/api/v2/qualidade/5porques", dependencies=[Depends(require_integration_key)])
+def quality_whys(data: FiveWhys):
+    return resumo_investigacao(data)
+
+@app.post("/api/v2/qualidade/dmaic", dependencies=[Depends(require_integration_key)])
+def quality_dmaic(data: DMAIC):
+    return {"registro": data.model_dump(), "revisao_humana": True, "acao_autorizada": False}
+
+@app.post("/api/v2/qualidade/pareto", dependencies=[Depends(require_integration_key)])
+def quality_pareto(data: ParetoRequest):
+    try:
+        return {"categorias": pareto(data.counts), "revisao_humana": True}
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Invalid counts")
+
+@app.post("/api/v2/qualidade/estatistica", dependencies=[Depends(require_integration_key)])
+def quality_statistics(data: StatisticsRequest):
+    try:
+        return process_statistics(data.values, data.lsl, data.usl)
+    except (ValueError, ArithmeticError):
+        raise HTTPException(status_code=422, detail="Invalid statistical sample")
