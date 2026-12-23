@@ -1,0 +1,125 @@
+{
+  "swagger": "2.0",
+  "info": {
+    "title": "QualityRPA Advisory Triage",
+    "version": "2.0.0"
+  },
+  "schemes": [
+    "https"
+  ],
+  "consumes": [
+    "application/json"
+  ],
+  "produces": [
+    "application/json"
+  ],
+  "securityDefinitions": {
+    "integrationKey": {
+      "type": "apiKey",
+      "name": "X-API-Key",
+      "in": "header"
+    }
+  },
+  "paths": {
+    "/api/v2/triagem": {
+      "post": {
+        "operationId": "classificarOcorrencia",
+        "summary": "Classificar ocorrência para revisão humana",
+        "security": [
+          {
+            "integrationKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ocorrencia",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/TriageInput"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Recomendação consultiva",
+            "schema": {
+              "$ref": "#/definitions/TriageResult"
+            }
+          },
+          "401": {
+            "description": "Credencial inválida"
+          },
+          "422": {
+            "description": "Dados inválidos"
+          },
+          "503": {
+            "description": "Integração desativada"
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "TriageInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "setor",
+        "tipo_ocorrencia",
+        "descricao"
+      ],
+      "properties": {
+        "setor": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "tipo_ocorrencia": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "descricao": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 2000
+        }
+      }
+    },
+    "TriageResult": {
+      "type": "object",
+      "required": [
+        "prioridade",
+        "recomendacao",
+        "aprovacao_humana",
+        "metodo"
+      ],
+      "properties": {
+        "prioridade": {
+          "type": "string",
+          "enum": [
+            "critica",
+            "alta",
+            "revisao"
+          ]
+        },
+        "recomendacao": {
+          "type": "string"
+        },
+        "aprovacao_humana": {
+          "type": "boolean",
+          "enum": [
+            true
+          ]
+        },
+        "metodo": {
+          "type": "string",
+          "enum": [
+            "regras_v1"
+          ]
+        }
+      }
+    }
+  }
+}
