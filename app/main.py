@@ -51,3 +51,12 @@ def require_integration_key(x_api_key: str | None = Header(default=None)):
           operation_id="classificarOcorrencia")
 def triagem(ocorrencia: TriageInput):
     return classificar(ocorrencia)
+
+
+from app.quality_agent import AgentResult, analisar
+
+@app.post("/api/v2/agentes/qualidade", response_model=AgentResult,
+          dependencies=[Depends(require_integration_key)],
+          operation_id="analisarQualidade")
+def agente_qualidade(ocorrencia: TriageInput):
+    return analisar(ocorrencia)
