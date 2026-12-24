@@ -304,3 +304,11 @@ from app.knowledge_base import KnowledgeQuery, retrieve
 @app.post("/api/v2/conhecimento/consultar", dependencies=[Depends(require_integration_key)])
 def knowledge_query(data: KnowledgeQuery):
     return retrieve(data)
+
+
+@app.get("/conhecimento", response_class=HTMLResponse, include_in_schema=False)
+def knowledge_dashboard():
+    return HTMLResponse(Path(__file__).with_name("knowledge.html").read_text(encoding="utf-8"),
+        headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
+                 "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
+                 "Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"})
