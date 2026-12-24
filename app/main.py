@@ -227,3 +227,19 @@ def document_recognize(data: DocumentImageRequest):
         raise HTTPException(422, "Invalid PNG")
     except OCRUnavailable:
         raise HTTPException(503, "OCR unavailable")
+
+
+@app.post("/api/v2/agentes/documental", dependencies=[Depends(require_integration_key)])
+def document_agent(data: DocumentTextRequest):
+    analysis = document_analyze(data)
+    return {"analise": analysis,
+            "recomendacao": "Confira os campos com o documento original antes de qualquer registro.",
+            "revisao_humana": True, "execucao_autonoma": False,
+            "metodo": "regras_locais"}
+
+@app.get("/documentos", response_class=HTMLResponse, include_in_schema=False)
+def document_dashboard():
+    return HTMLResponse(Path(__file__).with_name("documents.html").read_text(encoding="utf-8"),
+        headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
+                 "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
+                 "Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"})
