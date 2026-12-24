@@ -144,7 +144,7 @@ def industrial_dashboard():
 from datetime import datetime
 from typing import Literal
 from fastapi import Query
-from app.industrial_history import HistoryStore
+from app.industrial_history import HistoryStore, HistoryConflict
 import sqlite3
 
 HistoryKind = Literal["production", "maintenance", "quality"]
@@ -155,6 +155,7 @@ class HistoryEntry(BaseModel):
     sector: str = Field(min_length=1, max_length=100)
     equipment: str = Field(min_length=1, max_length=100)
     result: dict
+    capture_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 def history_store():
     path = os.environ.get("QUALITYRPA_HISTORY_PATH")
@@ -168,8 +169,10 @@ def history_store():
 @app.post("/api/v2/historico", status_code=201, dependencies=[Depends(require_integration_key)])
 def save_history(data: HistoryEntry):
     try:
-        identifier = history_store().save(data.kind, data.sector, data.equipment, data.result)
+        identifier = history_store().save(data.kind, data.sector, data.equipment, data.result, data.capture_id)
         return {"id": identifier, "source": "client_reported", "verified": False}
+    except HistoryConflict:
+        raise HTTPException(409, "Capture ID conflict")
     except (ValueError, TypeError):
         raise HTTPException(422, "Invalid history entry")
     except sqlite3.Error:
