@@ -193,3 +193,37 @@ def read_history(kind: HistoryKind | None = None,
         raise HTTPException(422, "Invalid history filters")
     except sqlite3.Error:
         raise HTTPException(503, "History unavailable")
+
+
+from app.document_analysis import analyze_document
+from app.document_ocr import recognize_png, OCRUnavailable
+import base64
+import binascii
+
+class DocumentTextRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    text: str = Field(min_length=1, max_length=100000)
+
+class DocumentImageRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    image_base64: str = Field(min_length=44, max_length=6990508)
+    language: Literal["por", "eng", "por+eng"] = "por+eng"
+
+@app.post("/api/v2/documentos/analisar", dependencies=[Depends(require_integration_key)])
+def document_analyze(data: DocumentTextRequest):
+    try:
+        return analyze_document(data.text)
+    except ValueError:
+        raise HTTPException(422, "Invalid document text")
+
+@app.post("/api/v2/documentos/ocr", dependencies=[Depends(require_integration_key)])
+def document_recognize(data: DocumentImageRequest):
+    if os.environ.get("QUALITYRPA_OCR_ENABLED") != "true":
+        raise HTTPException(503, "OCR disabled")
+    try:
+        raw = base64.b64decode(data.image_base64, validate=True)
+        return recognize_png(raw, data.language)
+    except (ValueError, binascii.Error):
+        raise HTTPException(422, "Invalid PNG")
+    except OCRUnavailable:
+        raise HTTPException(503, "OCR unavailable")
