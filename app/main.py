@@ -326,3 +326,10 @@ from app.knowledge_pipeline import retrieve_context
 @app.post("/api/v2/conhecimento/hibrido", dependencies=[Depends(require_integration_key)])
 def knowledge_hybrid_query(data: KnowledgeQuery):
     return retrieve_context(data)
+
+
+from app.ai_gateway import answer_query
+
+@app.post("/api/v2/ia/consultar", dependencies=[Depends(require_integration_key)])
+def ai_gateway_query(data: KnowledgeQuery):
+    return {**answer_query(data), "conexao_externa": False, "geracao_llm": False}
