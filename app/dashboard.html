@@ -32,9 +32,11 @@ for(const name of Object.keys(examples)){const option=document.createElement("op
 function renderParetoCurve(items){
  const shown=items.slice(0,30),ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");
  svg.setAttribute("viewBox","0 0 600 240");svg.setAttribute("role","img");svg.setAttribute("aria-label","Pareto: barras percentuais e curva acumulada, até 30 categorias");
- svg.style.width="100%";svg.style.maxHeight="300px";
+ svg.style.width="100%";svg.style.maxHeight="420px";
+ function axisNode(tag,attrs,content){const el=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))el.setAttribute(k,String(v));if(content!==undefined)el.textContent=content;svg.append(el);return el}
+ for(let p=0;p<=100;p+=20){const y=200-180*p/100;axisNode("line",{x1:40,x2:580,y1:y,y2:y,stroke:"currentColor",opacity:.15});axisNode("text",{x:35,y:y+4,"text-anchor":"end","font-size":10,fill:"currentColor"},p+"%")}
  const step=540/Math.max(1,shown.length),points=[];
- shown.forEach((item,i)=>{const x=40+i*step,h=180*item.percentual/100,rect=document.createElementNS(ns,"rect");rect.setAttribute("x",x);rect.setAttribute("y",200-h);rect.setAttribute("width",Math.max(1,step*.75));rect.setAttribute("height",h);rect.setAttribute("fill","#2563eb");svg.append(rect);points.push((x+step*.375)+","+(200-180*item.acumulado/100));});
+ shown.forEach((item,i)=>{const x=40+i*step,h=180*item.percentual/100,rect=document.createElementNS(ns,"rect");rect.setAttribute("x",x);rect.setAttribute("y",200-h);rect.setAttribute("width",Math.max(1,step*.75));rect.setAttribute("height",h);rect.setAttribute("fill","#2563eb");svg.append(rect);const tip=document.createElementNS(ns,"title");tip.textContent=item.categoria+" — "+item.percentual.toFixed(2)+"% | acumulado "+item.acumulado.toFixed(2)+"%";rect.append(tip);axisNode("text",{x:x+step*.375,y:216,"text-anchor":"middle","font-size":10,fill:"currentColor"},shown.length<=6?item.categoria.slice(0,14):String(i+1));points.push((x+step*.375)+","+(200-180*item.acumulado/100));});
  const line=document.createElementNS(ns,"polyline");line.setAttribute("points",points.join(" "));line.setAttribute("fill","none");line.setAttribute("stroke","#b45309");line.setAttribute("stroke-width","3");svg.append(line);
  const caption=document.createElement("p");caption.textContent="Azul: percentual por categoria. Laranja: percentual acumulado. Primeiras "+shown.length+" categorias; detalhes abaixo.";chart.append(caption,svg);
 }
@@ -52,7 +54,7 @@ document.getElementById("history-save").addEventListener("submit",async e=>{e.pr
 
 function renderTrendLine(series,key,label){
  const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");
- svg.setAttribute("viewBox","0 0 600 200");svg.setAttribute("role","img");svg.setAttribute("aria-label",label+" por data de registro");svg.style.width="100%";svg.style.maxHeight="250px";
+ svg.setAttribute("viewBox","0 0 600 200");svg.setAttribute("role","img");svg.setAttribute("aria-label",label+" por data de registro");svg.style.width="100%";svg.style.maxHeight="420px";
  const values=series.map(r=>r.result[key]),times=series.map(r=>Date.parse(r.created));
  const low=Math.min(0,...values),high=Math.max(1,...values),span=high-low;
  const start=times[0],end=times[times.length-1];
@@ -72,12 +74,13 @@ function renderHistoryCharts(rows){
   const valid=rows.filter(r=>typeof r.result?.[key]==="number"&&Number.isFinite(r.result[key]));
   if(!valid.length)continue;
   const latest=valid[0],card=document.createElement("article"),value=document.createElement("strong");
-  card.textContent=label+" — "+latest.equipment;value.textContent=latest.result[key].toLocaleString("pt-BR",{maximumFractionDigits:2});card.append(value);cards.append(card);
+  card.textContent=label+" — "+latest.sector+" / "+latest.equipment;value.textContent=latest.result[key].toLocaleString("pt-BR",{maximumFractionDigits:2});card.append(value);cards.append(card);
   const groups=new Map();for(const r of valid){const id=JSON.stringify([r.sector,r.equipment]);if(!groups.has(id))groups.set(id,[]);groups.get(id).push(r)}
   for(const group of groups.values()){
    const series=group.slice(0,30).reverse(),heading=document.createElement("h4");heading.textContent=label+" | "+group[0].sector+" / "+group[0].equipment;charts.append(heading,renderTrendLine(series,key,label));
+   const details=document.createElement("details"),summary=document.createElement("summary");summary.textContent="Detalhes dos "+series.length+" registros";details.append(summary);charts.append(details);
    const max=Math.max(1,...series.map(r=>Math.abs(r.result[key])));
-   for(const r of series){const line=document.createElement("div"),caption=document.createElement("span"),bar=document.createElement("progress");caption.textContent=new Date(r.created).toLocaleString("pt-BR")+" — "+r.result[key].toLocaleString("pt-BR",{maximumFractionDigits:2});bar.max=max;bar.value=Math.max(0,r.result[key]);line.append(caption,bar);charts.append(line)}
+   for(const r of series){const line=document.createElement("div"),caption=document.createElement("span"),bar=document.createElement("progress");caption.textContent=new Date(r.created).toLocaleString("pt-BR")+" — "+r.result[key].toLocaleString("pt-BR",{maximumFractionDigits:2});bar.max=max;bar.value=Math.max(0,r.result[key]);line.append(caption,bar);details.append(line)}
   }
  }
  if(!cards.children.length){cards.textContent="Nenhum indicador numérico industrial disponível na consulta."}
