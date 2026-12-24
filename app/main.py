@@ -271,3 +271,11 @@ from app.agent_registry import AgentRequest, dispatch
 @app.post("/api/v2/agentes/consultar", dependencies=[Depends(require_integration_key)])
 def consult_agent(data: AgentRequest):
     return dispatch(data)
+
+
+@app.get("/agentes", response_class=HTMLResponse, include_in_schema=False)
+def agents_dashboard():
+    return HTMLResponse(Path(__file__).with_name("agents.html").read_text(encoding="utf-8"),
+        headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
+                 "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
+                 "Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"})
