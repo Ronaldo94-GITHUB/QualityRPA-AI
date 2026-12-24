@@ -5,11 +5,14 @@ from app.document_analysis import analyze_document
 
 class AgentRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    agente: Literal["documental", "auditoria", "processos", "seguranca"]
+    agente: Literal["documental", "auditoria", "processos", "seguranca", "manutencao", "dados", "rpa"]
     contexto: str = Field(min_length=5, max_length=10000)
 
 def dispatch(data: AgentRequest) -> dict:
     recommendations = {
+        "manutencao": "Confira historico de falhas, MTBF, MTTR e plano preventivo.",
+        "dados": "Confira origem, periodo, completude e consistencia dos indicadores.",
+        "rpa": "Mapeie entradas, excecoes, aprovacao humana e criterio de parada.",
         "auditoria": "Confira evidencias, responsaveis e rastreabilidade.",
         "processos": "Mapeie entradas, etapas, indicadores e pontos de aprovacao.",
         "seguranca": "Revise permissoes, dados sensiveis e registros de acesso.",
