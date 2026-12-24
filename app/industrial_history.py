@@ -6,6 +6,9 @@ from datetime import datetime, timezone
 from uuid import uuid4
 from pathlib import Path
 
+class HistoryConflict(ValueError):
+    pass
+
 class HistoryStore:
     def __init__(self, path: Path):
         self.path = path
@@ -16,7 +19,9 @@ class HistoryStore:
                 equipment TEXT NOT NULL, result TEXT NOT NULL)""")
             db.execute("CREATE INDEX IF NOT EXISTS history_filters ON history(kind, sector, equipment, created)")
 
-    def save(self, kind, sector, equipment, result):
+            db.execute("CREATE TABLE IF NOT EXISTS history_requests (token TEXT PRIMARY KEY, history_id TEXT NOT NULL, fingerprint TEXT NOT NULL)")
+
+    def save(self, kind, sector, equipment, result, capture_id=None):
         if kind not in ("production", "maintenance", "quality"):
             raise ValueError("Invalid kind")
         if any(not isinstance(v, str) or not v.strip() or len(v)>100 for v in (sector,equipment)):
@@ -24,11 +29,23 @@ class HistoryStore:
         payload = json.dumps(result, allow_nan=False, ensure_ascii=False)
         if len(payload.encode("utf-8")) > 65536:
             raise ValueError("Result too large")
+        if capture_id is not None and (not isinstance(capture_id, str) or not 1 <= len(capture_id) <= 64):
+            raise ValueError("Invalid capture ID")
+        fingerprint = json.dumps([kind, sector.strip(), equipment.strip(), result], sort_keys=True, ensure_ascii=False, allow_nan=False)
         identifier = uuid4().hex
         with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if capture_id is not None:
+                existing = db.execute("SELECT history_id, fingerprint FROM history_requests WHERE token = ?", (capture_id,)).fetchone()
+                if existing:
+                    if existing[1] != fingerprint:
+                        raise HistoryConflict("Capture ID reused with different data")
+                    return existing[0]
             db.execute("INSERT INTO history VALUES (?,?,?,?,?,?)",
                        (identifier, datetime.now(timezone.utc).isoformat(), kind,
                         sector.strip(), equipment.strip(), payload))
+            if capture_id is not None:
+                db.execute("INSERT INTO history_requests VALUES (?,?,?)", (capture_id, identifier, fingerprint))
         return identifier
 
     def list(self, kind=None, sector=None, equipment=None, start=None, end=None, limit=100):
