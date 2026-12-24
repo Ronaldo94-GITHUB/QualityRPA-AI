@@ -319,3 +319,10 @@ from app.knowledge_vectors import retrieve_vectors
 @app.post("/api/v2/conhecimento/vetores", dependencies=[Depends(require_integration_key)])
 def knowledge_vector_query(data: KnowledgeQuery):
     return retrieve_vectors(data)
+
+
+from app.knowledge_pipeline import retrieve_context
+
+@app.post("/api/v2/conhecimento/hibrido", dependencies=[Depends(require_integration_key)])
+def knowledge_hybrid_query(data: KnowledgeQuery):
+    return retrieve_context(data)
