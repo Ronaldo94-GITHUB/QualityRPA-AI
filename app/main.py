@@ -250,3 +250,17 @@ from app.erp_contracts import ERPPreview, preview
 @app.post("/api/v2/erp/simular", dependencies=[Depends(require_integration_key)])
 def erp_preview(data: ERPPreview):
     return preview(data)
+
+
+@app.post("/api/v2/agentes/erp", dependencies=[Depends(require_integration_key)])
+def erp_agent(data: ERPPreview):
+    return {"simulacao": preview(data),
+            "recomendacao": "Valide a referencia e o contrato do ERP antes de qualquer integracao real.",
+            "revisao_humana": True, "execucao_autonoma": False}
+
+@app.get("/erp", response_class=HTMLResponse, include_in_schema=False)
+def erp_dashboard():
+    return HTMLResponse(Path(__file__).with_name("erp.html").read_text(encoding="utf-8"),
+        headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
+                 "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
+                 "Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"})
