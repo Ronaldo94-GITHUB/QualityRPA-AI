@@ -50,16 +50,32 @@ async function historyRequest(method,query="",body){const key=document.getElemen
 document.getElementById("history-filter").addEventListener("submit",async e=>{e.preventDefault();const button=e.target.querySelector("button"),table=document.getElementById("history-rows"),summary=document.getElementById("history-summary"),csv=document.getElementById("history-csv");button.disabled=true;csv.disabled=true;historyRows=[];table.replaceChildren();summary.replaceChildren();document.getElementById("history-kpis").replaceChildren();document.getElementById("history-trends").replaceChildren();try{const q=new URLSearchParams({limit:"500"});for(const [k,v] of new FormData(e.target)){if(v)q.set(k,["start","end"].includes(k)?new Date(v).toISOString():v)}historyRows=(await historyRequest("GET","?"+q)).records;for(const row of historyRows){const tr=document.createElement("tr");for(const value of [row.created,row.kind,row.sector,row.equipment,JSON.stringify(row.result)]){const td=document.createElement("td");td.textContent=value;tr.append(td)}table.append(tr)}for(const kind of ["production","maintenance","quality"]){const card=document.createElement("article");card.textContent=({production:"Produção",maintenance:"Manutenção",quality:"Qualidade"})[kind]+": "+historyRows.filter(r=>r.kind===kind).length;summary.append(card)}renderHistoryCharts(historyRows);csv.disabled=!historyRows.length;historyStatus.textContent=historyRows.length+" registros retornados (não verificados)."}catch(err){historyStatus.textContent=err.message}finally{button.disabled=false}});
 document.getElementById("history-save").addEventListener("submit",async e=>{e.preventDefault();const button=e.target.querySelector("button");button.disabled=true;try{if(!lastIndustrial)throw Error("Calcule produção, manutenção ou qualidade primeiro.");const capture=lastIndustrial;if(savedCalculations.has(capture))throw Error("Este cálculo já foi salvo. Faça um novo cálculo.");const fields=Object.fromEntries(new FormData(e.target));await historyRequest("POST","",{...fields,...capture});savedCalculations.add(capture);historyStatus.textContent="Registro demonstrativo salvo. Consulte o histórico para atualizar."}catch(err){historyStatus.textContent=err.message}finally{button.disabled=false}});
 
+function renderTrendLine(series,key,label){
+ const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");
+ svg.setAttribute("viewBox","0 0 600 200");svg.setAttribute("role","img");svg.setAttribute("aria-label",label+" por data de registro");svg.style.width="100%";svg.style.maxHeight="250px";
+ const values=series.map(r=>r.result[key]),times=series.map(r=>Date.parse(r.created));
+ const low=Math.min(0,...values),high=Math.max(1,...values),span=high-low;
+ const start=times[0],end=times[times.length-1];
+ const x=i=>end>start?55+510*(times[i]-start)/(end-start):310;
+ const y=v=>155-130*(v-low)/span;
+ function node(tag,attrs,content){const el=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))el.setAttribute(k,String(v));if(content!==undefined)el.textContent=content;svg.append(el);return el}
+ for(let i=0;i<=4;i++){const v=low+span*i/4;node("line",{x1:55,x2:565,y1:y(v),y2:y(v),stroke:"currentColor",opacity:.15});node("text",{x:50,y:y(v)+4,"text-anchor":"end","font-size":10,fill:"currentColor"},v.toLocaleString("pt-BR",{maximumFractionDigits:2}))}
+ node("polyline",{points:values.map((v,i)=>x(i)+","+y(v)).join(" "),fill:"none",stroke:"#2563eb","stroke-width":2});
+ values.forEach((v,i)=>{const dot=node("circle",{cx:x(i),cy:y(v),r:3,fill:"#2563eb"});const title=document.createElementNS(ns,"title");title.textContent=new Date(times[i]).toLocaleString("pt-BR")+" — "+v;dot.append(title)});
+ node("text",{x:55,y:180,"font-size":10,fill:"currentColor"},new Date(start).toLocaleDateString("pt-BR"));
+ if(end>start)node("text",{x:565,y:180,"text-anchor":"end","font-size":10,fill:"currentColor"},new Date(end).toLocaleDateString("pt-BR"));
+ return svg;
+}
 function renderHistoryCharts(rows){
  const cards=document.getElementById("history-kpis"),charts=document.getElementById("history-trends");
- for(const [key,label] of Object.entries(labels)){
+ for(const [key,label] of Object.entries({...labels,npr:"NPR (FMEA)",severidade:"Severidade (FMEA)"})){
   const valid=rows.filter(r=>typeof r.result?.[key]==="number"&&Number.isFinite(r.result[key]));
   if(!valid.length)continue;
   const latest=valid[0],card=document.createElement("article"),value=document.createElement("strong");
   card.textContent=label+" — "+latest.equipment;value.textContent=latest.result[key].toLocaleString("pt-BR",{maximumFractionDigits:2});card.append(value);cards.append(card);
   const groups=new Map();for(const r of valid){const id=JSON.stringify([r.sector,r.equipment]);if(!groups.has(id))groups.set(id,[]);groups.get(id).push(r)}
   for(const group of groups.values()){
-   const series=group.slice(0,30).reverse(),heading=document.createElement("h4");heading.textContent=label+" | "+group[0].sector+" / "+group[0].equipment;charts.append(heading);
+   const series=group.slice(0,30).reverse(),heading=document.createElement("h4");heading.textContent=label+" | "+group[0].sector+" / "+group[0].equipment;charts.append(heading,renderTrendLine(series,key,label));
    const max=Math.max(1,...series.map(r=>Math.abs(r.result[key])));
    for(const r of series){const line=document.createElement("div"),caption=document.createElement("span"),bar=document.createElement("progress");caption.textContent=new Date(r.created).toLocaleString("pt-BR")+" — "+r.result[key].toLocaleString("pt-BR",{maximumFractionDigits:2});bar.max=max;bar.value=Math.max(0,r.result[key]);line.append(caption,bar);charts.append(line)}
   }
