@@ -1,7 +1,8 @@
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 from app.agent_registry import AgentRequest, dispatch
-from app.knowledge_base import KnowledgeQuery, retrieve
+from app.knowledge_base import KnowledgeQuery
+from app.knowledge_pipeline import retrieve_context
 
 class WorkflowRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -17,7 +18,7 @@ WORKFLOWS = {
 def orchestrate(data: WorkflowRequest) -> dict:
     results = [dispatch(AgentRequest(agente=agent, contexto=data.contexto))
                for agent in WORKFLOWS[data.fluxo]]
-    evidence = retrieve(KnowledgeQuery(consulta=data.contexto[:2000]))
+    evidence = retrieve_context(KnowledgeQuery(consulta=data.contexto[:2000]))
     return {"fluxo": data.fluxo, "resultados": results,
             "conhecimento": evidence, "geracao_llm": False,
             "recomendacoes": [r["recomendacao"] for r in results],
