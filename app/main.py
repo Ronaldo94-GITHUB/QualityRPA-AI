@@ -428,3 +428,49 @@ def intelligence_dashboard():
         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                  "Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"})
+
+
+from app.automation_workflow import WorkflowStart, WorkflowDecision, WorkflowStore, WorkflowConflict
+
+def automation_store():
+    path=os.getenv("QUALITYRPA_AUTOMATION_PATH")
+    if not path:
+        raise HTTPException(status_code=503,detail="Automation not configured")
+    return WorkflowStore(path)
+
+@app.post("/api/v2/automacao/processos", dependencies=[Depends(require_integration_key)], status_code=201)
+def automation_start(data: WorkflowStart):
+    try:
+        store=automation_store()
+        return store.read(store.start(data))
+    except WorkflowConflict:
+        raise HTTPException(status_code=409,detail="Request conflict")
+    except sqlite3.Error:
+        raise HTTPException(status_code=503,detail="Automation unavailable")
+
+@app.get("/api/v2/automacao/processos/{identifier}", dependencies=[Depends(require_integration_key)])
+def automation_read(identifier: str):
+    try:
+        result=automation_store().read(identifier)
+    except sqlite3.Error:
+        raise HTTPException(status_code=503,detail="Automation unavailable")
+    if result is None:
+        raise HTTPException(status_code=404,detail="Process unavailable")
+    return result
+
+@app.post("/api/v2/automacao/processos/{identifier}/decisao", dependencies=[Depends(require_integration_key)])
+def automation_decide(identifier: str,data: WorkflowDecision):
+    try:
+        store=automation_store()
+        if not store.decide(identifier,data.decisao):
+            raise HTTPException(status_code=409,detail="Process not pending")
+        return store.read(identifier)
+    except sqlite3.Error:
+        raise HTTPException(status_code=503,detail="Automation unavailable")
+
+@app.get("/api/v2/automacao/indicadores", dependencies=[Depends(require_integration_key)])
+def automation_metrics():
+    try:
+        return automation_store().metrics()
+    except sqlite3.Error:
+        raise HTTPException(status_code=503,detail="Automation unavailable")
