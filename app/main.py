@@ -331,5 +331,45 @@ def knowledge_hybrid_query(data: KnowledgeQuery):
 from app.ai_gateway import answer_query
 
 @app.post("/api/v2/ia/consultar", dependencies=[Depends(require_integration_key)])
-def ai_gateway_query(data: KnowledgeQuery):
-    return {**answer_query(data), "conexao_externa": False, "geracao_llm": False}
+def ai_gateway_query(data: KnowledgeQuery, x_ai_session: str | None = Header(default=None)):
+    result = answer_query(data)
+    if x_ai_session is not None:
+        try:
+            ai_sessions.append(x_ai_session, [item["fonte"] for item in result["fontes"]])
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Session unavailable")
+    return {**result, "conexao_externa": False, "geracao_llm": False}
+
+
+from app.ai_memory import SessionMemory
+from fastapi.responses import JSONResponse
+
+ai_sessions = SessionMemory()
+
+@app.post("/api/v2/ia/sessoes", dependencies=[Depends(require_integration_key)], status_code=201)
+def create_ai_session():
+    try:
+        token = ai_sessions.create()
+    except OverflowError:
+        raise HTTPException(status_code=429, detail="Session capacity reached")
+    return JSONResponse({"sessao": token, "ttl_seconds": 900}, status_code=201,
+                        headers={"Cache-Control": "no-store"})
+
+@app.get("/api/v2/ia/sessoes", dependencies=[Depends(require_integration_key)])
+def read_ai_session(x_ai_session: str = Header(...)):
+    try:
+        entries = ai_sessions.read(x_ai_session)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Session unavailable")
+    return JSONResponse({"referencias": entries}, headers={"Cache-Control": "no-store"})
+
+@app.delete("/api/v2/ia/sessoes", dependencies=[Depends(require_integration_key)])
+def delete_ai_session(x_ai_session: str = Header(...)):
+    try:
+        deleted = ai_sessions.delete(x_ai_session)
+    except KeyError:
+        deleted = False
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Session unavailable")
+    return JSONResponse({"excluida": True}, headers={"Cache-Control": "no-store"})
+
