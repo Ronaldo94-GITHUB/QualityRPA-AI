@@ -474,3 +474,11 @@ def automation_metrics():
         return automation_store().metrics()
     except sqlite3.Error:
         raise HTTPException(status_code=503,detail="Automation unavailable")
+
+
+@app.get("/automacao", response_class=HTMLResponse, include_in_schema=False)
+def automation_dashboard():
+    return HTMLResponse(Path(__file__).with_name("automation.html").read_text(encoding="utf-8"),
+        headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
+                 "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
+                 "Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"})
