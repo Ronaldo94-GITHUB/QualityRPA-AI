@@ -330,6 +330,32 @@ def knowledge_hybrid_query(data: KnowledgeQuery):
 
 from app.ai_gateway import answer_query
 from app.ai_guardrails import screen
+from app.ai_audit import AuditStore
+from app.ai_limits import RequestLimiter
+import sqlite3
+
+ai_limiter = RequestLimiter()
+
+def record_ai_event(event):
+    path = os.getenv("QUALITYRPA_AI_AUDIT_PATH")
+    if path:
+        try:
+            AuditStore(path).record(event)
+        except sqlite3.Error:
+            raise HTTPException(status_code=503, detail="Audit unavailable")
+
+@app.get("/api/v2/ia/auditoria", dependencies=[Depends(require_integration_key)])
+def ai_audit_counts():
+    path = os.getenv("QUALITYRPA_AI_AUDIT_PATH")
+    if not path:
+        raise HTTPException(status_code=503, detail="Audit not configured")
+    try:
+        counts = AuditStore(path).counts()
+    except sqlite3.Error:
+        raise HTTPException(status_code=503, detail="Audit unavailable")
+    return JSONResponse({"eventos": counts, "escopo": "local_global"},
+                        headers={"Cache-Control": "no-store"})
+
 
 @app.post("/api/v2/ia/consultar", dependencies=[Depends(require_integration_key)])
 def ai_gateway_query(data: KnowledgeQuery, x_ai_session: str | None = Header(default=None)):
@@ -338,17 +364,28 @@ def ai_gateway_query(data: KnowledgeQuery, x_ai_session: str | None = Header(def
             ai_sessions.read(x_ai_session)
         except KeyError:
             raise HTTPException(status_code=404, detail="Session unavailable")
+    if not ai_limiter.allow():
+        raise HTTPException(status_code=429, detail="Request limit reached", headers={"Retry-After": "60"})
     checked = screen(data.consulta)
     if checked["blocked"]:
+        record_ai_event("input_blocked")
         raise HTTPException(status_code=422, detail="Query blocked by input policy")
+    if checked["redacted"]:
+        record_ai_event("input_masked")
     result = answer_query(KnowledgeQuery(consulta=checked["text"], limite=data.limite))
+    if result["saida_bloqueada"]:
+        record_ai_event("output_blocked")
+    if result["saida_mascarada"]:
+        record_ai_event("output_masked")
     result["dados_mascarados"] = checked["redacted"]
     if x_ai_session is not None:
         try:
             ai_sessions.append(x_ai_session, [item["fonte"] for item in result["fontes"]])
         except KeyError:
             raise HTTPException(status_code=404, detail="Session unavailable")
-    return {**result, "conexao_externa": False, "geracao_llm": False}
+    record_ai_event("query_completed")
+    return JSONResponse({**result, "conexao_externa": False, "geracao_llm": False},
+                        headers={"Cache-Control": "no-store"})
 
 
 from app.ai_memory import SessionMemory
