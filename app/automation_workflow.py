@@ -71,3 +71,28 @@ class WorkflowStore:
                 COUNT(*) FROM workflows GROUP BY state""",(now,)).fetchall()
             duration=db.execute("SELECT AVG(decided-created) FROM workflows WHERE decided IS NOT NULL").fetchone()[0]
         return {"estados":dict(rows),"tempo_medio_decisao_segundos":duration,"modo":"simulacao_local"}
+
+    def history(self,status=None,priority=None,limit=100):
+        if not 1<=limit<=500:
+            raise ValueError("Invalid limit")
+        now=self.clock()
+        sql="""SELECT id,priority,created,expires,decided,
+            CASE WHEN status='pending' AND expires<=? THEN 'expired' ELSE status END AS state
+            FROM workflows"""
+        args=[now]
+        filters=[]
+        if status is not None:
+            filters.append("state=?")
+            args.append(status)
+        if priority is not None:
+            filters.append("priority=?")
+            args.append(priority)
+        query="SELECT * FROM ("+sql+")"
+        if filters:
+            query+=" WHERE "+" AND ".join(filters)
+        query+=" ORDER BY created DESC,id DESC LIMIT ?"
+        args.append(limit)
+        with closing(sqlite3.connect(self.path)) as db:
+            rows=db.execute(query,args).fetchall()
+        return [{"id":r[0],"prioridade":r[1],"criado_em":r[2],"expira_em":r[3],
+                 "decidido_em":r[4],"status":r[5]} for r in rows]
