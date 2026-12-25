@@ -329,10 +329,20 @@ def knowledge_hybrid_query(data: KnowledgeQuery):
 
 
 from app.ai_gateway import answer_query
+from app.ai_guardrails import screen
 
 @app.post("/api/v2/ia/consultar", dependencies=[Depends(require_integration_key)])
 def ai_gateway_query(data: KnowledgeQuery, x_ai_session: str | None = Header(default=None)):
-    result = answer_query(data)
+    if x_ai_session is not None:
+        try:
+            ai_sessions.read(x_ai_session)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Session unavailable")
+    checked = screen(data.consulta)
+    if checked["blocked"]:
+        raise HTTPException(status_code=422, detail="Query blocked by input policy")
+    result = answer_query(KnowledgeQuery(consulta=checked["text"], limite=data.limite))
+    result["dados_mascarados"] = checked["redacted"]
     if x_ai_session is not None:
         try:
             ai_sessions.append(x_ai_session, [item["fonte"] for item in result["fontes"]])
