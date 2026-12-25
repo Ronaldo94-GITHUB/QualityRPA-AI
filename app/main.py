@@ -420,3 +420,11 @@ def delete_ai_session(x_ai_session: str = Header(...)):
         raise HTTPException(status_code=404, detail="Session unavailable")
     return JSONResponse({"excluida": True}, headers={"Cache-Control": "no-store"})
 
+
+
+@app.get("/inteligencia", response_class=HTMLResponse, include_in_schema=False)
+def intelligence_dashboard():
+    return HTMLResponse(Path(__file__).with_name("intelligence.html").read_text(encoding="utf-8"),
+        headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
+                 "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
+                 "Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"})
