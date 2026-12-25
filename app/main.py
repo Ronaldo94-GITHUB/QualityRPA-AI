@@ -482,3 +482,19 @@ def automation_dashboard():
         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                  "Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"})
+
+
+from typing import Literal as AutomationLiteral
+from fastapi import Query as AutomationQuery
+
+@app.get("/api/v2/automacao/historico", dependencies=[Depends(require_integration_key)])
+def automation_history(
+    status: AutomationLiteral["pending","approved","rejected","cancelled","expired"] | None = None,
+    prioridade: AutomationLiteral["critica","alta","revisao"] | None = None,
+    limite: int = AutomationQuery(100,ge=1,le=500)):
+    try:
+        rows=automation_store().history(status,prioridade,limite)
+    except sqlite3.Error:
+        raise HTTPException(status_code=503,detail="Automation unavailable")
+    return JSONResponse({"processos":rows,"modo":"simulacao_local","escopo":"local_global"},
+                        headers={"Cache-Control":"no-store"})
