@@ -25,7 +25,7 @@ GITLEAKS_URL = (
     "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/" + GITLEAKS_ARCHIVE
 )
 FINDINGS_EXIT = 7
-EXPECTED_BRANCH = "development/qualityrpa-v2"
+EXPECTED_BRANCHES = frozenset({"development/qualityrpa-v2", "integration/inna-qualityrpa-v1"})
 
 
 class AuditError(RuntimeError):
@@ -233,21 +233,31 @@ def outcome(func):
         return {"status": "INCOMPLETE", "reason": "TOOL_OR_IO_ERROR", "findings": []}
 
 
+def repository_precheck(repo):
+    branch = git(repo, "branch", "--show-current").decode().strip()
+    if branch not in EXPECTED_BRANCHES:
+        raise AuditError("REPOSITORY_BRANCH_NOT_ALLOWED")
+    if (git(repo, "status", "--porcelain")
+            or git(repo, "rev-parse", "--is-shallow-repository").decode().strip() != "false"):
+        raise AuditError("REPOSITORY_NOT_CLEAN_OR_SHALLOW")
+    head = git(repo, "rev-parse", "HEAD").decode().strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", head):
+        raise AuditError("REPOSITORY_HEAD_INVALID")
+    return branch, head
+
+
 def main():
     repo = Path(__file__).resolve().parents[1]
     if platform.system() != "Windows" or platform.machine().lower() not in {"amd64", "x86_64"}:
         raise AuditError("WINDOWS_X64_REQUIRED")
-    if (git(repo, "branch", "--show-current").decode().strip() != EXPECTED_BRANCH
-            or git(repo, "status", "--porcelain")
-            or git(repo, "rev-parse", "--is-shallow-repository").decode().strip() != "false"):
-        raise AuditError("REPOSITORY_NOT_CLEAN_OR_SHALLOW")
-    head = git(repo, "rev-parse", "HEAD").decode().strip()
+    branch, head = repository_precheck(repo)
     site_packages = Path(sysconfig.get_path("purelib")).resolve()
     if sys.prefix == sys.base_prefix or not site_packages.is_relative_to((repo / ".venv").resolve()):
         raise AuditError("USE_PROJECT_VENV")
     installed = inventory(site_packages)
     report_dir = Path(os.environ["LOCALAPPDATA"]) / "QualityRPA-AI" / "security-audits"
     report_dir.mkdir(parents=True, exist_ok=True)
+    print("AUDIT_BRANCH=" + branch, flush=True)
     print("AUDIT_HEAD=" + head, flush=True)
     print("DEPENDENCY_INVENTORY=" + str(len(installed)), flush=True)
 
@@ -271,8 +281,9 @@ def main():
             history = dict(current)
 
     unchanged = (inventory(site_packages) == installed and
+                 git(repo, "branch", "--show-current").decode().strip() == branch and
                  not git(repo, "status", "--porcelain") and git(repo, "rev-parse", "HEAD").decode().strip() == head)
-    evidence = {"head": head, "utc": datetime.now(timezone.utc).isoformat(),
+    evidence = {"branch": branch, "head": head, "utc": datetime.now(timezone.utc).isoformat(),
                 "pip_audit_version": PIP_AUDIT_VERSION, "gitleaks_version": GITLEAKS_VERSION,
                 "dependency_audit": deps, "tracked_snapshot": current, "reachable_git_history": history,
                 "project_unchanged": unchanged, "production_promotion": "BLOCKED"}

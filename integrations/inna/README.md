@@ -86,3 +86,50 @@ Existing public QualityRPA CI runs on this branch as well as the independent
 development branch, with no changes to deployment configuration or runtime.
 The CI and Windows validation are separate gates; offline local tests do not
 prove INNA or the authenticated runtime.
+
+## INT-03 — offline service authentication prototype
+
+The initial INT-02 CI run (52019449273) passed Linux and the Windows regression
+and loopback smoke, but the Windows security scanner refused the new branch
+because its local preflight allowed only development/qualityrpa-v2. The
+integration candidate now permits precisely that existing branch plus
+integration/inna-qualityrpa-v1, still rejecting dirty, detached, unapproved
+and shallow checkouts and invalid HEADs. It records the audited branch;
+the scanner itself, coverage, credentials filtering and gate remain enabled.
+
+The new app/inna_service_auth.py module is an **offline candidate**, using
+standard-library HMAC-SHA256 over a fixed domain, source, audience, proposed
+HTTP method/path, key ID, trusted synthetic tenant, scope, timestamp, nonce and
+the SHA-256 digest of the exact body bytes. The recipient uses constant-time
+signature comparison, exact field validation, a maximum 8192-byte body,
+a 60-second time window, registry-bound synthetic tenant and explicit
+estimate-only scope. The proposed path is not registered in either real
+application. There is no network listener, no real credential or payment.
+
+The registry rejects invalid, revoked, expired and duplicate credentials,
+including reuse of a key across IDs. It is an immutable-scope local snapshot
+for tests; no live rotation/revocation control plane, KMS or issuer exists yet.
+The demo generates a fresh cryptographically random 32-byte key in memory
+and does not print it or the signature. Signatures provide integrity and
+authentication in this mock, not encryption; TLS and production service
+identity remain separate gates. Expected tenant is supplied by trusted
+recipient test context, never accepted from the incoming request. This is
+not proof of isolation between real users or businesses.
+
+Replay defenses are bounded and thread-safe in a single process, claim nonces
+only after validation, refuse capacity exhaustion instead of evicting live
+entries, and reject backward time movement. A restart or another process
+does not share nonce state. Real integration must use durable atomic replay
+storage and authenticated event-level idempotency across workers, plus a
+credential lifecycle, TLS, rate limits, operational monitoring and a
+privacy/security review. A new nonce can sign the same event again; event
+deduplication is not implemented here. No real data is allowed in the pilot.
+
+Run on the existing Python environment:
+
+    python -m unittest discover -s tests -p "test_inna*.py" -v
+    python -m app.inna_service_auth
+
+The CI includes this offline demo on the integration branch and continues
+the original runtime regression and Windows security scanner. Successful
+tests do not authorize routing to the actual INNA. Production stays blocked.
