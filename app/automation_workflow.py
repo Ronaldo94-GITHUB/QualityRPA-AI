@@ -1,4 +1,7 @@
 """Synthetic local workflow; decisions are simulated, not authenticated approvals."""
+import hashlib
+import json
+import secrets
 import sqlite3
 import time
 from contextlib import closing
@@ -20,29 +23,75 @@ class WorkflowDecision(BaseModel):
 class WorkflowConflict(Exception):
     pass
 
+# Salt and version are stored beside the digest. This is a replay fingerprint,
+# not encryption or a substitute for protection of the local database.
+_FINGERPRINT_VERSION = b"\x01"
+_SALT_BYTES = 16
+_DIGEST_BYTES = 32
+
+
+def _canonical_request(data: WorkflowStart) -> bytes:
+    return json.dumps(
+        data.model_dump(mode="json", exclude={"request_id"}),
+        sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+    ).encode("utf-8")
+
+
+def _fingerprint(data: bytes, salt: bytes) -> bytes:
+    digest = hashlib.sha256(b"QualityRPA/workflow/v1\x00" + salt + data).digest()
+    return _FINGERPRINT_VERSION + salt + digest
+
+
+def _matches_fingerprint(stored, canonical: bytes) -> bool:
+    if (not isinstance(stored, bytes)
+            or len(stored) != 1 + _SALT_BYTES + _DIGEST_BYTES
+            or stored[:1] != _FINGERPRINT_VERSION):
+        # Legacy rows cannot establish the original payload. Never guess.
+        return False
+    salt = stored[1:1 + _SALT_BYTES]
+    return secrets.compare_digest(stored, _fingerprint(canonical, salt))
+
+
 class WorkflowStore:
     def __init__(self,path,clock=time.time):
         self.path,self.clock=path,clock
         with closing(sqlite3.connect(path)) as db, db:
-            db.execute("""CREATE TABLE IF NOT EXISTS workflows (
-                id TEXT PRIMARY KEY, request_id TEXT UNIQUE NOT NULL,
-                priority TEXT NOT NULL, ttl INTEGER NOT NULL,
-                created REAL NOT NULL, expires REAL NOT NULL,
-                status TEXT NOT NULL, decided REAL)""")
+            # The steady-state read path does not acquire a write lock.
+            columns = {row[1] for row in db.execute("PRAGMA table_info(workflows)")}
+            if "request_fingerprint" not in columns:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("""CREATE TABLE IF NOT EXISTS workflows (
+                    id TEXT PRIMARY KEY, request_id TEXT UNIQUE NOT NULL,
+                    priority TEXT NOT NULL, ttl INTEGER NOT NULL,
+                    created REAL NOT NULL, expires REAL NOT NULL,
+                    status TEXT NOT NULL, decided REAL,
+                    request_fingerprint BLOB)""")
+                # Another connection may have completed the migration while we waited.
+                columns = {row[1] for row in db.execute("PRAGMA table_info(workflows)")}
+                if "request_fingerprint" not in columns:
+                    db.execute("ALTER TABLE workflows ADD COLUMN request_fingerprint BLOB")
 
     def start(self,data):
-        priority=classificar(data.ocorrencia).prioridade
-        now=self.clock()
+        canonical = _canonical_request(data)
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            row=db.execute("SELECT id,priority,ttl FROM workflows WHERE request_id=?",(data.request_id,)).fetchone()
+            row = db.execute(
+                "SELECT id,request_fingerprint FROM workflows WHERE request_id=?",
+                (data.request_id,),
+            ).fetchone()
             if row:
-                if row[1:]!=(priority,data.ttl_seconds):
+                if not _matches_fingerprint(row[1], canonical):
                     raise WorkflowConflict()
                 return row[0]
-            identifier=uuid4().hex
-            db.execute("INSERT INTO workflows VALUES (?,?,?,?,?,?,?,NULL)",
-                       (identifier,data.request_id,priority,data.ttl_seconds,now,now+data.ttl_seconds,"pending"))
+            priority = classificar(data.ocorrencia).prioridade
+            now = self.clock()
+            identifier = uuid4().hex
+            fingerprint = _fingerprint(canonical, secrets.token_bytes(_SALT_BYTES))
+            db.execute("""INSERT INTO workflows
+                (id,request_id,priority,ttl,created,expires,status,decided,request_fingerprint)
+                VALUES (?,?,?,?,?,?,?,NULL,?)""",
+                (identifier,data.request_id,priority,data.ttl_seconds,now,
+                 now+data.ttl_seconds,"pending",fingerprint))
             return identifier
 
     def read(self,identifier):
@@ -59,14 +108,18 @@ class WorkflowStore:
     def decide(self,identifier,decision):
         if decision not in ("approved","rejected","cancelled"):
             raise ValueError("Invalid decision")
-        now=self.clock()
         with closing(sqlite3.connect(self.path)) as db, db:
+            # Check expiry only after acquiring the write lock; a waiting
+            # decision must not be accepted using its earlier timestamp.
+            db.execute("BEGIN IMMEDIATE")
+            now=self.clock()
             return db.execute("UPDATE workflows SET status=?,decided=? WHERE id=? AND status='pending' AND expires>?",
                               (decision,now,identifier,now)).rowcount==1
 
     def metrics(self):
         now=self.clock()
-        with closing(sqlite3.connect(self.path)) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN")
             rows=db.execute("""SELECT CASE WHEN status='pending' AND expires<=? THEN 'expired' ELSE status END AS state,
                 COUNT(*) FROM workflows GROUP BY state""",(now,)).fetchall()
             duration=db.execute("SELECT AVG(decided-created) FROM workflows WHERE decided IS NOT NULL").fetchone()[0]
