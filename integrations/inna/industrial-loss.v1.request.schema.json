@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Industrial loss synthetic request v1",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "industrial-loss.v1"
+    },
+    "source": {
+      "type": "string",
+      "const": "qualityrpa"
+    },
+    "mode": {
+      "type": "string",
+      "const": "synthetic"
+    },
+    "currency": {
+      "type": "string",
+      "const": "BRL"
+    },
+    "event_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "minLength": 36,
+      "maxLength": 36
+    },
+    "planned_minutes": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 525600
+    },
+    "running_minutes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 525600
+    },
+    "total_units": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000
+    },
+    "good_units": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000
+    },
+    "scrap_units": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000
+    },
+    "idle_resource_cost_per_hour_cents": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10000000
+    },
+    "unrecoverable_material_cost_per_scrap_unit_cents": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10000000
+    }
+  },
+  "required": [
+    "schema_version",
+    "source",
+    "mode",
+    "currency",
+    "event_id",
+    "planned_minutes",
+    "running_minutes",
+    "total_units",
+    "good_units",
+    "scrap_units",
+    "idle_resource_cost_per_hour_cents",
+    "unrecoverable_material_cost_per_scrap_unit_cents"
+  ],
+  "additionalProperties": false
+}

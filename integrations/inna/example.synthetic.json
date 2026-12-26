@@ -1,0 +1,14 @@
+{
+  "schema_version": "industrial-loss.v1",
+  "source": "qualityrpa",
+  "mode": "synthetic",
+  "currency": "BRL",
+  "event_id": "00000000-0000-4000-8000-000000000001",
+  "planned_minutes": 480,
+  "running_minutes": 420,
+  "total_units": 400,
+  "good_units": 390,
+  "scrap_units": 10,
+  "idle_resource_cost_per_hour_cents": 12000,
+  "unrecoverable_material_cost_per_scrap_unit_cents": 1500
+}

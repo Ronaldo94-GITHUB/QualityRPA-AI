@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - development/qualityrpa-v2
+      - integration/inna-qualityrpa-v1
 
 permissions:
   contents: read

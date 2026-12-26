@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Industrial loss advisory result v1",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "industrial-loss.v1"
+    },
+    "source": {
+      "type": "string",
+      "const": "qualityrpa"
+    },
+    "mode": {
+      "type": "string",
+      "const": "synthetic"
+    },
+    "currency": {
+      "type": "string",
+      "const": "BRL"
+    },
+    "review_required": {
+      "type": "boolean",
+      "const": true
+    },
+    "verified": {
+      "type": "boolean",
+      "const": false
+    },
+    "action_authorized": {
+      "type": "boolean",
+      "const": false
+    },
+    "autonomous_execution": {
+      "type": "boolean",
+      "const": false
+    },
+    "event_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "minLength": 36,
+      "maxLength": 36
+    },
+    "downtime_minutes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 525600
+    },
+    "scrap_units": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000
+    },
+    "unclassified_units": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000
+    },
+    "estimated_idle_resource_cost_cents": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 87600000000
+    },
+    "estimated_unrecoverable_scrap_material_cost_cents": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10000000000000
+    },
+    "estimated_total_cost_cents": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10087600000000
+    }
+  },
+  "required": [
+    "schema_version",
+    "source",
+    "mode",
+    "currency",
+    "review_required",
+    "verified",
+    "action_authorized",
+    "autonomous_execution",
+    "event_id",
+    "downtime_minutes",
+    "scrap_units",
+    "unclassified_units",
+    "estimated_idle_resource_cost_cents",
+    "estimated_unrecoverable_scrap_material_cost_cents",
+    "estimated_total_cost_cents"
+  ],
+  "additionalProperties": false
+}

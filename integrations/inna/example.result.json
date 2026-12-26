@@ -1,0 +1,17 @@
+{
+  "schema_version": "industrial-loss.v1",
+  "source": "qualityrpa",
+  "mode": "synthetic",
+  "currency": "BRL",
+  "review_required": true,
+  "verified": false,
+  "action_authorized": false,
+  "autonomous_execution": false,
+  "event_id": "00000000-0000-4000-8000-000000000001",
+  "downtime_minutes": 60,
+  "scrap_units": 10,
+  "unclassified_units": 0,
+  "estimated_idle_resource_cost_cents": 12000,
+  "estimated_unrecoverable_scrap_material_cost_cents": 15000,
+  "estimated_total_cost_cents": 27000
+}
