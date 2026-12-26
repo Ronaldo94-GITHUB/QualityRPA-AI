@@ -1,4 +1,7 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from app.security_boundary import LocalSecurityBoundary, DASHBOARD_CSP
 from pydantic import BaseModel, EmailStr, Field, ConfigDict
 
 from app.processor import processar_ocorrencia
@@ -8,6 +11,17 @@ app = FastAPI(
     version="1.0.0",
     description="Automacao de ocorrencias de qualidade"
 )
+
+app.add_middleware(LocalSecurityBoundary)
+
+
+@app.exception_handler(RequestValidationError)
+async def safe_validation_error(request: Request, exc: RequestValidationError):
+    # Validation failures can carry the raw input, including credentials and
+    # document contents. Return a neutral error with the standard detail shape.
+    return JSONResponse(status_code=422, content={
+        "detail": [{"loc": ["request"], "msg": "Invalid request", "type": "value_error"}]
+    })
 
 
 class Ocorrencia(BaseModel):
@@ -138,7 +152,8 @@ from fastapi.responses import HTMLResponse
 def industrial_dashboard():
     return HTMLResponse(Path(__file__).with_name("dashboard.html").read_text(encoding="utf-8"),
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
-                                 "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY"})
+                                 "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
+                                 "Content-Security-Policy":DASHBOARD_CSP})
 
 
 from datetime import datetime
@@ -389,7 +404,6 @@ def ai_gateway_query(data: KnowledgeQuery, x_ai_session: str | None = Header(def
 
 
 from app.ai_memory import SessionMemory
-from fastapi.responses import JSONResponse
 
 ai_sessions = SessionMemory()
 
