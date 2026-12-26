@@ -5,14 +5,18 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 from pathlib import Path
 import secrets
+import socket
 import sqlite3
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from app.inna_loss_contract import decode_request, estimate_loss
-from app.inna_loopback_http import HOST, AUTH_HEADERS, TransportError, receiver, send_estimate
+from app.inna_loopback_http import (HOST, AUTH_HEADERS, CLOSE_DRAIN_LIMIT,
+                                  CLOSE_DRAIN_TIMEOUT, SyntheticHTTPServer,
+                                  TransportError, receiver, send_estimate)
 from app.inna_service_auth import MAX_BODY, METHOD, PATH, SCOPE, SyntheticCredential, sign_fixture
 from app.inna_synthetic_ledger import SyntheticLedger, SyntheticLossConnector
 
@@ -131,6 +135,69 @@ class LoopbackTests(unittest.TestCase):
 
     def test_wrong_path(self):
         self.assert_status(404, path=PATH+"?x=1")
+        self.assertEqual(self.counts(), (0, 0))
+
+    def test_wrong_path_repeated(self):
+        # Exercise repeated early rejection with a body, without retrying
+        # a failed assertion or accepting a connection reset as success.
+        with receiver(self.connector, TENANT) as port:
+            for _ in range(25):
+                status, result = self.request(port, path=PATH+"?x=1")
+                self.assertEqual(status, 404)
+                self.assertEqual(set(result), {"error"})
+        self.assertEqual(self.counts(), (0, 0))
+
+    def test_wrong_path_body_sent_after_error_response(self):
+        # Force the race: send headers first, read the rejection, and only
+        # then send the body originally declared by Content-Length.
+        with receiver(self.connector, TENANT) as port:
+            with closing(socket.create_connection((HOST, port), timeout=5)) as sock:
+                headers = (
+                    f"POST {PATH}?x=1 HTTP/1.1\r\n"
+                    f"Host: {HOST}:{port}\r\n"
+                    f"Content-Length: {len(BODY)}\r\n"
+                    "Content-Type: application/json\r\n\r\n"
+                ).encode("ascii")
+                sock.sendall(headers)
+                with closing(http.client.HTTPResponse(sock)) as response:
+                    response.begin()
+                    self.assertEqual(response.status, 404)
+                    self.assertEqual(set(json.loads(response.read())), {"error"})
+                    sock.sendall(BODY)
+                    sock.shutdown(socket.SHUT_WR)
+        self.assertEqual(self.counts(), (0, 0))
+
+    def test_close_drain_bounded_by_bytes(self):
+        peer = Mock()
+        peer.recv.side_effect = lambda n: b"x" * n
+        with SyntheticHTTPServer(self.connector, TENANT) as server:
+            server.shutdown_request(peer)
+        peer.shutdown.assert_called_once_with(socket.SHUT_WR)
+        peer.close.assert_called_once()
+        self.assertEqual(sum(c.args[0] for c in peer.recv.call_args_list),
+                         CLOSE_DRAIN_LIMIT)
+        self.assertTrue(all(0 < c.args[0] <= CLOSE_DRAIN_TIMEOUT
+                            for c in peer.settimeout.call_args_list))
+
+    def test_close_drain_absolute_deadline(self):
+        peer = Mock()
+        peer.recv.return_value = b"x"
+        with SyntheticHTTPServer(self.connector, TENANT) as server:
+            with patch("app.inna_loopback_http.monotonic",
+                       side_effect=[10.0, 10.5, 11.1]):
+                server.shutdown_request(peer)
+        peer.recv.assert_called_once()
+        peer.settimeout.assert_called_once_with(0.5)
+        peer.close.assert_called_once()
+
+    def test_close_drain_timeout_still_closes(self):
+        peer = Mock()
+        peer.recv.side_effect = TimeoutError()
+        with SyntheticHTTPServer(self.connector, TENANT) as server:
+            server.shutdown_request(peer)
+        peer.shutdown.assert_called_once_with(socket.SHUT_WR)
+        peer.recv.assert_called_once()
+        peer.close.assert_called_once()
 
     def test_method_denial(self):
         self.assert_status(405, method="GET")

@@ -226,3 +226,24 @@ tenant identities or prove distributed or staging security. The next
 gate is a separately reviewed INNA-side staging boundary, including
 TLS, credential lifecycle, authenticated tenant context, minimized data
 contract, audit and denial tests. No production promotion is allowed.
+
+### INT-04B — bounded graceful close on early rejection
+
+Windows local integrated regression reported an intermittent WinError
+10053 on the wrong-path rejection, even though the focused suite and
+previous Windows/Linux CI passed. An early rejection may leave unread
+request bytes, and closing such a socket can reset TCP before the caller
+receives the error. The candidate now half-closes the write side, then
+discards pending input up to 16384 bytes with a single absolute
+1-second deadline, always closing the connection in the end. No drained
+bytes are interpreted, accepted, persisted or logged. The response
+status and authentication, body limits, tenant constraints and
+idempotency checks are unchanged. Excess data or a faulty peer may
+still cause a connection error, which remains fail-closed.
+
+Tests keep the exact 404 assertion, exercise 25 repeated wrong-path
+requests and a body sent after the rejection response, and verify the
+drain byte cap, absolute deadline and timeout cleanup. No test retries
+or exception-to-success conversions are used. This is a transport
+stability correction for the disposable loopback harness, not a
+production-networking guarantee.

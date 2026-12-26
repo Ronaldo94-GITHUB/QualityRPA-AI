@@ -4,6 +4,8 @@ import http.client
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import re
+import socket
+from time import monotonic
 from threading import Thread
 from uuid import uuid4
 
@@ -14,6 +16,8 @@ from app.inna_synthetic_ledger import EventConflict, LedgerUnavailable, Syntheti
 HOST = "127.0.0.1"
 TIMEOUT = 3
 MAX_RESPONSE = 8192
+CLOSE_DRAIN_TIMEOUT = 1.0
+CLOSE_DRAIN_LIMIT = 2 * MAX_BODY
 AUTH_HEADERS = {
     "key_id": "X-QualityRPA-Key-Id",
     "timestamp": "X-QualityRPA-Timestamp",
@@ -51,6 +55,32 @@ class SyntheticHTTPServer(HTTPServer):
         sock, peer = super().get_request()
         sock.settimeout(TIMEOUT)
         return sock, peer
+
+    def shutdown_request(self, request):
+        # An early rejection can leave request bytes unread. Closing a TCP
+        # socket with pending input may reset the connection and discard the
+        # HTTP error response (notably on Windows). Half-close the write side
+        # first, then discard pending input within a strict time/byte budget.
+        # These bytes are never parsed, authenticated, stored or logged.
+        try:
+            request.shutdown(socket.SHUT_WR)
+            deadline = monotonic() + CLOSE_DRAIN_TIMEOUT
+            budget = CLOSE_DRAIN_LIMIT
+            while budget:
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    break
+                request.settimeout(remaining)
+                chunk = request.recv(min(4096, budget))
+                if not chunk:
+                    break
+                budget -= len(chunk)
+        except OSError:
+            # Peer closed/reset, or the bounded drain timed out. The
+            # rejection remains final; there is no retry or admission.
+            pass
+        finally:
+            self.close_request(request)
 
     def handle_error(self, request, client_address):
         # Do not log request/exception details; no raw credentials or bodies.
