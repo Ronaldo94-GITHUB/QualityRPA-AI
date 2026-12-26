@@ -10,8 +10,12 @@ service credentials.
   is contents: read. Checkout includes the full available ref history.
 - Both runners use Python 3.12.10, matching the tested local Windows baseline.
   The pip 26.3.1 bootstrap wheel has a verified PyPI SHA-256. The constraints
-  reproduce reported audited dependency versions. Project dependencies are
-  version-pinned, not a per-wheel hash-locked supply chain.
+  reproduce reported audited dependency versions except typing-inspection,
+  which is constrained to >=0.4.4 because both CI runners reported the fresh
+  Pydantic 2.14.4 metadata requires this version floor. The resolved CI
+  environment is inventoried and audited; no local installation is changed.
+  Project dependencies are version-pinned, not a per-wheel hash-locked
+  supply chain.
 - Both runners run syntax checks, the full pytest regression, and actual
   Uvicorn loopback smoke tests with disposable SQLite files and synthetic data.
   The Windows runner also executes the dependency/secret audit against the

@@ -48,6 +48,7 @@ jobs:
         run: |
           "${{ matrix.python }}" -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: -r requirements.txt -c ci/constraints.txt
           "${{ matrix.python }}" -m pip check
+          "${{ matrix.python }}" -m pip list --format=freeze
       - name: Syntax and integrated regression
         run: |
           "${{ matrix.python }}" -m compileall -q app scripts tests
