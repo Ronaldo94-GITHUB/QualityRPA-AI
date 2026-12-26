@@ -57,11 +57,12 @@ jobs:
       - name: Real loopback runtime smoke test
         run: |
           "${{ matrix.python }}" scripts/ci_runtime_smoke.py
-      - name: Offline synthetic service auth demo
+      - name: Synthetic integration demos
         if: github.ref == 'refs/heads/integration/inna-qualityrpa-v1'
         run: |
           "${{ matrix.python }}" -m app.inna_service_auth
           "${{ matrix.python }}" -m app.inna_synthetic_ledger
+          "${{ matrix.python }}" -m app.inna_loopback_http
       - name: Dependency and Git secret audit (Windows)
         if: matrix.os == 'windows-2025'
         run: |

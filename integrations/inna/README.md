@@ -185,3 +185,44 @@ database locks, invalid schema, corruption and unrelated file preservation.
 The next connector phase is a disposable loopback HTTP harness; after that,
 the actual INNA adapter and staging identity can be designed against an
 approved INNA candidate. No new external dependency or production change.
+
+## INT-04B — real loopback transport (simulated receiver)
+
+The standard-library app/inna_loopback_http.py module runs a disposable
+HTTP receiver bound exclusively to 127.0.0.1 on an ephemeral port. It
+does not mount any route in the existing application, contact the actual
+INNA service, read runtime credentials or access existing databases.
+The client accepts only a local port, not arbitrary URLs, proxies or
+redirects. Both ends use socket timeouts and bounded bodies. The receiver
+accepts the exact proposed POST path, exact JSON media type, and a
+restricted header set; duplicate headers, extra tenant/forwarding headers,
+transfer encoding and unsolicited content encoding are rejected. Tenant
+context comes from the receiver configuration, never from request headers.
+
+Authentication uses the existing synthetic service envelope over exact
+body bytes. HTTP errors expose only generic messages: authentication 401,
+event conflict 409, contract failure 422, unavailable ledger 503.
+A fresh nonce permits an identical event retry; an old nonce remains
+rejected after receiver restart with the same temporary SQLite ledger.
+The client checks the bounded JSON response against the local deterministic
+contract, rejects duplicate keys and altered output, and never performs
+financial or industrial actions. This check is not cryptographic response
+authentication. No raw request or credential is logged by the harness.
+
+Run:
+
+    python -m app.inna_loopback_http
+    python -m unittest discover -s tests -p "test_inna*.py" -v
+
+The CLI uses only synthetic fixtures, an in-memory random key and a
+temporary ledger that is removed after the demo. It closes both listeners
+before exit. The expected estimate is 27000 BRL cents. The tests cover
+actual local sockets, a reopened database, tampering, malformed HTTP,
+tenant mismatch, replay, duplicate events, lock failure and invalid peer
+responses. This intentionally uses plain HTTP on loopback, not TLS,
+and its socket timeouts are not a production-wide request deadline.
+The harness is not a deployable HTTP service, nor does it establish real
+tenant identities or prove distributed or staging security. The next
+gate is a separately reviewed INNA-side staging boundary, including
+TLS, credential lifecycle, authenticated tenant context, minimized data
+contract, audit and denial tests. No production promotion is allowed.
