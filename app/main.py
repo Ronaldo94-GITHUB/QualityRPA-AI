@@ -498,3 +498,27 @@ def automation_history(
         raise HTTPException(status_code=503,detail="Automation unavailable")
     return JSONResponse({"processos":rows,"modo":"simulacao_local","escopo":"local_global"},
                         headers={"Cache-Control":"no-store"})
+
+
+from fastapi.responses import Response
+from zoneinfo import ZoneInfoNotFoundError
+from app.automation_export import history_xlsx, XLSX_MIME
+
+@app.get("/api/v2/automacao/historico/xlsx",
+         dependencies=[Depends(require_integration_key)], response_class=Response,
+         responses={200: {"content": {XLSX_MIME: {"schema": {"type": "string", "format": "binary"}}},
+                          "description": "Histórico Excel"}})
+def automation_history_xlsx(
+    status: AutomationLiteral["pending","approved","rejected","cancelled","expired"] | None = None,
+    prioridade: AutomationLiteral["critica","alta","revisao"] | None = None,
+    limite: int = AutomationQuery(100,ge=1,le=500)):
+    try:
+        rows = automation_store().history(status, prioridade, limite)
+        content = history_xlsx(rows, status=status, priority=prioridade, limit=limite)
+    except (sqlite3.Error, ZoneInfoNotFoundError):
+        raise HTTPException(status_code=503, detail="Automation export unavailable")
+    return Response(content, media_type=XLSX_MIME, headers={
+        "Cache-Control": "no-store",
+        "Content-Disposition": 'attachment; filename="qualityrpa-automation.xlsx"',
+        "X-Content-Type-Options": "nosniff",
+    })
