@@ -1,4 +1,5 @@
 """Offline service-auth pilot for the synthetic loss contract; no HTTP routes."""
+from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 import hashlib
 import hmac
@@ -85,7 +86,15 @@ def sign_fixture(body, credential, timestamp, nonce):
             "nonce": nonce, "signature": signature}
 
 
-class ReplayWindow:
+class ReplayGuard(ABC):
+    """Trusted receiver-side nonce admission dependency."""
+
+    @abstractmethod
+    def claim(self, key_id, nonce, now, valid_until):
+        raise NotImplementedError
+
+
+class ReplayWindow(ReplayGuard):
     """Bounded, atomic, process-local nonce tracking; not durable replay protection."""
 
     def __init__(self, capacity=4096):
@@ -122,7 +131,7 @@ class SyntheticServiceVerifier:
         if (len({c.key_id for c in entries}) != len(entries)
                 or len({c.secret for c in entries}) != len(entries)):
             raise AuthRejected()
-        if replay is not None and type(replay) is not ReplayWindow:
+        if replay is not None and not isinstance(replay, ReplayGuard):
             raise AuthRejected()
         self._credentials = {c.key_id: c for c in entries}
         self._clock = clock if clock is not None else lambda: int(time.time())

@@ -133,3 +133,55 @@ Run on the existing Python environment:
 The CI includes this offline demo on the integration branch and continues
 the original runtime regression and Windows security scanner. Successful
 tests do not authorize routing to the actual INNA. Production stays blocked.
+
+## INT-04A — disposable persistent connector and ledger
+
+The local connector uses the INT-03 signature verifier with a receiver-side
+SQLite replay guard. The new app/inna_synthetic_ledger.py pilot creates only
+an explicitly named, exclusive new file in a trusted directory. Existing
+files are checked for a dedicated application ID, schema version and
+expected tables; the open-existing API does not initialize another database.
+The CLI and tests use temporary directories and never access configured
+QualityRPA or INNA database paths. No secret, signature, raw payload, account
+or real financial data is stored. File identity is an accident-prevention
+marker, not proof of file integrity against an attacker with disk write access.
+
+- A write transaction with BEGIN IMMEDIATE and a unique (key ID, nonce)
+  constraint makes replay claims atomic across independent connections on
+  one host. Nonces remain until their inclusive validity bound passes.
+  The persisted wall-clock high-water mark prevents rollback from reopening
+  a purged nonce. Capacity exhaustion, database lock/unavailability and
+  unexpected schema fail closed.
+- A separate atomic write transaction keyed by trusted synthetic tenant and
+  event ID stores the digest of canonical validated JSON and the deterministic
+  cost result. A valid retry must use a fresh signed nonce. Equivalent JSON
+  field order/whitespace returns the earlier receipt, with an explicit
+  idempotent_replay flag. Reuse of the event ID with different validated data
+  is rejected. Key rotation does not change event identity. Event IDs are
+  retained without eviction in this bounded pilot; full capacity rejects
+  new events, not already stored identical retries.
+- The signature is over exact request bytes; the event digest is over
+  validated canonical JSON. Invalid signatures do not claim nonces; a
+  verified signature consumes its nonce before processing the contract.
+- The two transactions intentionally are not one distributed transaction:
+  if interrupted after nonce admission and before result commit, retry with
+  a fresh nonce and same event. If result commit succeeded before response,
+  retry gives the same receipt. No external side effects occur. This is
+  local idempotency, not exactly-once delivery of a financial transaction.
+- The result retains review_required=true and action_authorized=false.
+  This pilot is only a mock consumer; it is not an HTTP listener and does
+  not call INNA. The SQLite file stores synthetic advisory results in clear
+  text; real personal/financial data, different hosts, fully durable
+  distributed transport and production remain out of scope.
+
+Run:
+
+    python -m unittest discover -s tests -p "test_inna*.py" -v
+    python -m app.inna_synthetic_ledger
+
+The tests exercise reopening, a separate OS process, concurrent connections,
+canonical retry, conflict, tenant and key rotation boundaries, capacity,
+database locks, invalid schema, corruption and unrelated file preservation.
+The next connector phase is a disposable loopback HTTP harness; after that,
+the actual INNA adapter and staging identity can be designed against an
+approved INNA candidate. No new external dependency or production change.
