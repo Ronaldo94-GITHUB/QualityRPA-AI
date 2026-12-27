@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - development/qualityrpa-v2
+      - development/qualityrpa-v3
 
 permissions:
   contents: read

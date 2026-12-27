@@ -25,7 +25,7 @@ GITLEAKS_URL = (
     "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/" + GITLEAKS_ARCHIVE
 )
 FINDINGS_EXIT = 7
-EXPECTED_BRANCH = "development/qualityrpa-v2"
+EXPECTED_BRANCHES = {"development/qualityrpa-v2", "development/qualityrpa-v3"}
 
 
 class AuditError(RuntimeError):
@@ -237,7 +237,7 @@ def main():
     repo = Path(__file__).resolve().parents[1]
     if platform.system() != "Windows" or platform.machine().lower() not in {"amd64", "x86_64"}:
         raise AuditError("WINDOWS_X64_REQUIRED")
-    if (git(repo, "branch", "--show-current").decode().strip() != EXPECTED_BRANCH
+    if (git(repo, "branch", "--show-current").decode().strip() not in EXPECTED_BRANCHES
             or git(repo, "status", "--porcelain")
             or git(repo, "rev-parse", "--is-shallow-repository").decode().strip() != "false"):
         raise AuditError("REPOSITORY_NOT_CLEAN_OR_SHALLOW")

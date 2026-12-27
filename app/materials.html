@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QualityRPA | Planejamento de materiais</title>
+<style>
+*{box-sizing:border-box}body{font:15px system-ui;margin:0;background:#eef2f6;color:#17324d}main{max-width:1200px;margin:auto;padding:24px}a{color:#174c78}h1{font-size:26px;margin-bottom:6px}section{background:white;border-radius:12px;padding:20px;margin:16px 0}label{display:block;margin:10px 0}input,button{font:inherit;padding:8px;border-radius:6px}input{width:100%;min-width:90px;border:1px solid #8192a3}#key{max-width:480px}button{background:#174c78;color:white;border:0;cursor:pointer}button:disabled{opacity:.55;cursor:not-allowed}.secondary{background:#e6edf4;color:#17324d}.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;text-align:left}th,td{padding:8px;border-bottom:1px solid #dce4ec}th{font-size:13px}td:first-child{min-width:125px}.actions{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}.card{padding:14px;background:#edf3f8;border-radius:8px}.card strong{display:block;font-size:24px}.warn{color:#964100;font-weight:600}.error{color:#a12626;font-weight:600}.muted{color:#526a7d;font-size:13px}
+</style></head><body><main>
+<a href="/dashboard">Voltar ao dashboard industrial</a>
+<h1>Planejamento de materiais</h1>
+<p>Simulação local para manutenção e produção. Use somente códigos sintéticos iniciados por DEMO- e quantidades inteiras de uma mesma unidade por material.</p>
+<section><form id="plan">
+<label>Chave de integração <input id="key" type="password" autocomplete="off" required></label>
+<div class="scroll"><table><thead><tr><th>Código</th><th>Estoque físico</th><th>Reservado</th><th>Recebimentos previstos</th><th>Demanda planejada</th><th>Estoque mínimo</th><th>Remover</th></tr></thead><tbody id="inputs"></tbody></table></div>
+<div class="actions"><button type="button" class="secondary" id="add">Adicionar material</button><button id="submit">Calcular necessidade</button></div>
+<p class="muted">Reservas devem corresponder a outras necessidades, sem repetir a demanda planejada. Recebimentos são estimativas no horizonte do plano, não garantias.</p>
+</form></section>
+<section><h2>Resultado do planejamento</h2><p id="status" role="status">Informe os materiais e calcule.</p>
+<div class="cards" id="cards"></div><div class="scroll"><table id="resultTable" hidden><thead><tr><th>Material</th><th>Disponível atual</th><th>Saldo projetado</th><th>Falta sem recebimentos</th><th>Reposição sugerida</th><th>Situação projetada</th></tr></thead><tbody id="results"></tbody></table></div>
+<p class="muted">Revisão humana obrigatória. Nenhuma compra, reserva, movimentação de estoque ou conexão ERP é executada.</p></section>
+</main><script>
+const el=id=>document.getElementById(id);
+const fields=["codigo","estoque_fisico","reservado","recebimentos_previstos","demanda_planejada","estoque_minimo"];
+const labels=["Código","Estoque físico","Reservado","Recebimentos previstos","Demanda planejada","Estoque mínimo"];
+let sequence=0;
+function clearResult(){el("cards").replaceChildren();el("results").replaceChildren();el("resultTable").hidden=true;el("status").textContent="Dados alterados. Calcule novamente.";}
+function add(values){if(el("inputs").rows.length>=100)return;sequence++;const row=el("inputs").insertRow();fields.forEach((name,i)=>{const input=document.createElement("input");input.name=name;input.required=true;input.setAttribute("aria-label",labels[i]+" material "+sequence);input.type=i===0?"text":"number";if(i===0){input.pattern="DEMO-[A-Z0-9][A-Z0-9\\-]{0,23}";input.maxLength=29;}else{input.min="0";input.max="1000000";input.step="1";}input.value=values[i];row.insertCell().append(input);});
+const remove=document.createElement("button");remove.type="button";remove.className="secondary";remove.textContent="Remover";remove.addEventListener("click",()=>{if(el("inputs").rows.length>1){row.remove();clearResult();}});row.insertCell().append(remove);clearResult();}
+add(["DEMO-FILTRO",12,2,4,15,3]);add(["DEMO-ROLAMENTO",20,4,0,8,5]);
+el("add").addEventListener("click",()=>add(["DEMO-MAT-"+(sequence+1),0,0,0,0,0]));
+el("inputs").addEventListener("input",clearResult);
+el("plan").addEventListener("submit",async event=>{event.preventDefault();clearResult();const controls=Array.from(el("plan").querySelectorAll("input,button"));const materiais=Array.from(el("inputs").rows,row=>Object.fromEntries(Array.from(row.querySelectorAll("input"),(input,i)=>[fields[i],i===0?input.value:input.valueAsNumber])));const key=el("key").value;controls.forEach(c=>c.disabled=true);el("status").textContent="Calculando...";
+try{const r=await fetch("/api/v3/materiais/planejar",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json","X-API-Key":key},body:JSON.stringify({materiais})});if(!r.ok)throw new Error(r.status===422?"Confira os códigos, reservas e quantidades. HTTP 422.":"Falha na consulta. HTTP "+r.status);const data=await r.json();for(const [label,value] of [["Materiais",data.total_materiais],["Falta sem recebimentos",data.materiais_com_falta_imediata],["Déficit projetado",data.materiais_com_deficit_projetado],["Reposição sugerida",data.materiais_com_reposicao_sugerida]]){const card=document.createElement("div");card.className="card";const number=document.createElement("strong");number.textContent=value;card.append(number,document.createTextNode(label));el("cards").append(card);}
+const statuses={deficit_projetado:"Déficit projetado",abaixo_do_minimo:"Abaixo do mínimo",adequado:"Adequado"};for(const item of data.materiais){const row=el("results").insertRow();const values=[item.codigo,item.disponivel_atual,item.saldo_projetado,item.falta_sem_recebimentos,item.reposicao_sugerida,statuses[item.situacao]];values.forEach((value,i)=>{const cell=row.insertCell();cell.textContent=value;if(i===2&&value<0)cell.className="error";if(i===5&&item.situacao!=="adequado")cell.className="warn";});}el("resultTable").hidden=false;el("status").textContent="Simulação concluída. Confira os dados antes de qualquer decisão.";
+}catch(error){clearResult();el("status").textContent=error.message;}finally{controls.forEach(c=>c.disabled=false);}});
+</script></body></html>

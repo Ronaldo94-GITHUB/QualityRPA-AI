@@ -536,3 +536,19 @@ def automation_history_xlsx(
         "Content-Disposition": 'attachment; filename="qualityrpa-automation.xlsx"',
         "X-Content-Type-Options": "nosniff",
     })
+
+# V3 independent planning: synthetic data, no ERP operation or stock mutation.
+from app.material_planning import MaterialPlan, plan_materials
+
+@app.post("/api/v3/materiais/planejar", dependencies=[Depends(require_integration_key)])
+def material_planning(data: MaterialPlan):
+    return plan_materials(data)
+
+@app.get("/materiais", response_class=HTMLResponse, include_in_schema=False)
+def material_dashboard():
+    return HTMLResponse(Path(__file__).with_name("materials.html").read_text(encoding="utf-8"),
+                        headers={"Cache-Control": "no-store",
+                                 "X-Content-Type-Options": "nosniff",
+                                 "Referrer-Policy": "no-referrer",
+                                 "X-Frame-Options": "DENY",
+                                 "Content-Security-Policy": DASHBOARD_CSP})
