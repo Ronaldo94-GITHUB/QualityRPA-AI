@@ -36,7 +36,7 @@ def request(base, path, *, key=None, payload=None):
 def verify(base, key):
     status, _, data = request(base, "/health")
     assert status == 200 and json.loads(data)["status"] == "online"
-    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras", "/nao-conformidades", "/auditorias-qualidade", "/processos-administrativos", "/gestao-empresarial", "/projetos-melhoria", "/engenharia-processos", "/pcp", "/lean", "/logistica", "/custos-industriais"):
+    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras", "/nao-conformidades", "/auditorias-qualidade", "/processos-administrativos", "/gestao-empresarial", "/projetos-melhoria", "/engenharia-processos", "/pcp", "/lean", "/logistica", "/custos-industriais", "/comercial"):
         status, headers, _ = request(base, path)
         headers = {k.lower(): v for k, v in headers.items()}
         assert status == 200 and headers.get("cache-control") == "no-store"
@@ -549,6 +549,50 @@ def verify(base, key):
     assert request(base,pcp+"/detalhes?codigo=DEMO-TURNO1",key=key)[2]==production_before
     assert request(base,materials_url,key=key)[2]==pcp_stock_before
 
+    # IND17: synthetic commercial pipeline, request approval and after-sales SLA.
+    crm="/api/v3/comercial"
+    client={"codigo":"DEMO-CLIENTE1","segmento":"industria","porte":"medio","confirma_simulacao":True}
+    assert request(base,crm+"/clientes",payload=client)[0]==401
+    assert request(base,crm+"/clientes",key=key,payload=client)[0]==201
+    crm_common={"responsavel_demo":"DEMO-RESP","data_abertura":"2026-12-28","prazo":"2026-12-30","confirma_simulacao":True}
+    offer={**crm_common,"codigo":"DEMO-O1","cliente":"DEMO-CLIENTE1","produto_demo":"DEMO-PROD",
+           "quantidade":100,"valor_estimado_centavos":100000,"origem":"indicacao"}
+    assert request(base,crm+"/oportunidades",key=key,payload=offer)[0]==201
+    order_request={**crm_common,"codigo":"DEMO-P1","oportunidade":"DEMO-O1","ordem_pcp_demo":"DEMO-OP1",
+                   "separacao_demo":"DEMO-PICK1"}
+    assert request(base,crm+"/pedidos",key=key,payload=order_request)[0]==409
+    def crm_event(kind,code,action,state,actor="DEMO-RESP"):
+        return {"tipo":kind,"codigo":code,"operacao_id":uuid4().hex,"acao":action,
+                "estado_esperado":state,"ator_demo":actor,"evidencia_demo":"DEMO-EVID",
+                "data_evento":"2026-12-28","confirma_simulacao":True}
+    for phase in ("prospeccao","qualificacao","proposta"):
+        assert request(base,crm+"/eventos",key=key,payload=crm_event("oportunidade","DEMO-O1","avancar",phase))[0]==201
+    assert request(base,crm+"/eventos",key=key,payload=crm_event("oportunidade","DEMO-O1","ganhar","negociacao"))[0]==409
+    assert request(base,crm+"/eventos",key=key,payload=crm_event("oportunidade","DEMO-O1","ganhar","negociacao","DEMO-REV"))[0]==201
+    status,_,data=request(base,crm+"/pedidos",key=key,payload=order_request)
+    assert status==201 and json.loads(data)["pedido"]["quantidade"]==100
+    e=crm_event("pedido","DEMO-P1","aprovar","solicitado","DEMO-REV")
+    status,_,data=request(base,crm+"/eventos",key=key,payload=e)
+    assert status==201 and request(base,crm+"/eventos",key=key,payload=e)[2]==data
+    result=json.loads(data)
+    for flag in ("venda_real","pedido_externo_criado","faturamento_real","cobranca_real","mensagem_enviada","estoque_movimentado","acao_autorizada"):
+        assert not result[flag]
+    ticket={**crm_common,"codigo":"DEMO-A1","cliente":"DEMO-CLIENTE1","pedido":"DEMO-P1","categoria":"suporte","prioridade":"normal"}
+    assert request(base,crm+"/atendimentos",key=key,payload=ticket)[0]==201
+    for action,state,actor in (("iniciar","aberto","DEMO-RESP"),("resolver","em_atendimento","DEMO-RESP"),("encerrar","em_revisao","DEMO-REV")):
+        assert request(base,crm+"/eventos",key=key,payload=crm_event("atendimento","DEMO-A1",action,state,actor))[0]==201
+    status,_,data=request(base,crm+"/indicadores?data_referencia=2026-12-30",key=key)
+    result=json.loads(data)
+    assert status==200 and result["crm_conversao_pct"]==100 and result["crm_sla_pct"]==100
+    warehouse_before=request(base,warehouse+"/rastrear?lote=DEMO-LOTE1",key=key)[2]
+    status,_,data=request(base,crm+"/contexto?ordem=DEMO-OP1&separacao=DEMO-PICK1",key=key)
+    result=json.loads(data)
+    assert status==200 and result["pcp"]["dados"]["conformes_declarados"]==96
+    assert result["logistica"]["dados"]["situacao"]=="expedido" and not result["entrega_confirmada"]
+    assert request(base,warehouse+"/rastrear?lote=DEMO-LOTE1",key=key)[2]==warehouse_before
+    assert request(base,pcp+"/detalhes?codigo=DEMO-TURNO1",key=key)[2]==production_before
+    assert request(base,materials_url,key=key)[2]==pcp_stock_before
+
     # Executive consolidation uses only existing synthetic ledgers, no writes.
     capture={"kind":"production","sector":"DEMO-PRODUCAO","equipment":"DEMO-M1",
              "result":{"oee_pct":81.25,"units_per_running_hour":57.14},"capture_id":"executive-demo"}
@@ -558,7 +602,7 @@ def verify(base, key):
     assert request(base,executive+"/resumo"+query)[0] == 401
     status,_,data=request(base,executive+"/resumo"+query,key=key)
     result=json.loads(data)
-    assert status == 200 and result["fontes_disponiveis"] == 15
+    assert status == 200 and result["fontes_disponiveis"] == 16
     assert result["somente_leitura"] and not result["execucao_operacional"]
     assert not result["acao_autorizada"] and not result["leitura_atomica_global"]
     modules=result["modulos"]
@@ -576,6 +620,8 @@ def verify(base, key):
     assert modules["logistica"]["indicadores"]["expedicoes_simuladas"] == 1
     assert modules["logistica"]["indicadores"]["contagens_divergentes"] == 1
     assert modules["custos"]["indicadores"]["roi_revisados_positivos_pct"] == 100
+    assert modules["crm"]["indicadores"]["crm_sla_pct"] == 100
+    assert modules["crm"]["indicadores"]["crm_pedidos_aprovados"] == 1
     assert modules["industrial"]["indicadores"]["ultimo_oee_pct"] == 81.25
     assert modules["automacao"]["indicadores"]["aprovados"] == 1
     assert result["metas"][1]["status"] == "atingida"
@@ -615,6 +661,7 @@ def main():
             "QUALITYRPA_LEAN_PATH": str(data / "lean.sqlite"),
             "QUALITYRPA_WAREHOUSE_PATH": str(data / "warehouse.sqlite"),
             "QUALITYRPA_COSTS_PATH": str(data / "costs.sqlite"),
+            "QUALITYRPA_CRM_PATH": str(data / "crm.sqlite"),
             "QUALITYRPA_AI_AUDIT_PATH": str(data / "audit.sqlite"),
         })
         base = f"http://127.0.0.1:{port}"
@@ -661,6 +708,7 @@ def main():
     print("SYNTHETIC_LEAN_RUNTIME=PASS")
     print("SYNTHETIC_WAREHOUSE_RUNTIME=PASS")
     print("SYNTHETIC_COSTS_RUNTIME=PASS")
+    print("SYNTHETIC_CRM_RUNTIME=PASS")
     print("DATABASE_SCOPE=DISPOSABLE_SYNTHETIC")
     print("PRODUCTION_PROMOTION=BLOCKED")
 

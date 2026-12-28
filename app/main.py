@@ -1076,7 +1076,7 @@ def same_configured_path(path, other):
 
 
 def reject_special_ledger_collision(path):
-    for variable in ("QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH"):
+    for variable in ("QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH","QUALITYRPA_CRM_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Demonstration ledgers must be separate")
 
@@ -1087,7 +1087,7 @@ def admin_store():
         raise HTTPException(503,"Administrative processes disabled")
     for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
-                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH"):
+                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH","QUALITYRPA_CRM_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Administrative database must be separate")
     return AdminStore(Path(path).resolve())
@@ -1225,7 +1225,7 @@ def project_store():
         raise HTTPException(503,"Improvement projects disabled")
     for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
-                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_ADMIN_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH"):
+                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_ADMIN_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH","QUALITYRPA_CRM_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Project database must be separate")
     return ProjectStore(Path(path).resolve())
@@ -1304,7 +1304,7 @@ def engineering_store():
     for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
                      "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH",
-                     "QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH"):
+                     "QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH","QUALITYRPA_CRM_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Engineering database must be separate")
     return EngineeringStore(Path(path).resolve())
@@ -1666,6 +1666,92 @@ def cost_upstream_context(tipo: CostKind,codigo: Code):
 @app.get("/custos-industriais",response_class=HTMLResponse,include_in_schema=False)
 def cost_dashboard():
     return HTMLResponse(Path(__file__).with_name("industrial_costs.html").read_text(encoding="utf-8"),
+                        headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
+                                 "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
+                                 "Content-Security-Policy":DASHBOARD_CSP})
+
+
+# IND17: synthetic commercial pipeline and after-sales, no external side effects.
+from app.commercial import (CommercialStore, CommercialConflict, CommercialMissing, Client as CRMClient,
+    Opportunity as CRMOpportunity, CommercialRequest as CRMRequest, Ticket as CRMTicket,
+    Event as CRMEvent, Kind as CRMKind, context as crm_context)
+
+
+def crm_store():
+    path=os.getenv("QUALITYRPA_CRM_PATH")
+    if not path:
+        raise HTTPException(503,"CRM disabled")
+    for variable in PRODUCTION_LEDGER_PATHS:
+        if variable!="QUALITYRPA_CRM_PATH" and same_configured_path(path,os.getenv(variable)):
+            raise HTTPException(503,"CRM database must be separate")
+    return CommercialStore(Path(path).resolve())
+
+
+def crm_operation(operation):
+    try:
+        return inventory_response(**{**operation(),"execucao_operacional":False,"identidades_verificadas":False,
+            "venda_real":False,"pedido_externo_criado":False,"faturamento_real":False,"cobranca_real":False,
+            "mensagem_enviada":False,"estoque_movimentado":False,"receita_verificada":False})
+    except CommercialConflict:
+        raise HTTPException(409,"CRM record, date, state or declared actor conflict")
+    except CommercialMissing:
+        raise HTTPException(404,"CRM record not registered")
+    except (OSError,sqlite3.Error,ValueError,KeyError,TypeError):
+        raise HTTPException(503,"CRM unavailable")
+
+
+@app.post("/api/v3/comercial/clientes",status_code=201,dependencies=[Depends(require_integration_key)])
+def crm_create_client(data: CRMClient):
+    return crm_operation(lambda: {"cliente":crm_store().create(data)})
+
+
+@app.post("/api/v3/comercial/oportunidades",status_code=201,dependencies=[Depends(require_integration_key)])
+def crm_create_opportunity(data: CRMOpportunity):
+    return crm_operation(lambda: {"oportunidade":crm_store().create(data)})
+
+
+@app.post("/api/v3/comercial/pedidos",status_code=201,dependencies=[Depends(require_integration_key)])
+def crm_create_request(data: CRMRequest):
+    return crm_operation(lambda: {"pedido":crm_store().create(data)})
+
+
+@app.post("/api/v3/comercial/atendimentos",status_code=201,dependencies=[Depends(require_integration_key)])
+def crm_create_ticket(data: CRMTicket):
+    return crm_operation(lambda: {"atendimento":crm_store().create(data)})
+
+
+@app.post("/api/v3/comercial/eventos",status_code=201,dependencies=[Depends(require_integration_key)])
+def crm_event(data: CRMEvent):
+    return crm_operation(lambda: {"evento":crm_store().event(data)})
+
+
+@app.get("/api/v3/comercial/resumo",dependencies=[Depends(require_integration_key)])
+def crm_overview():
+    return crm_operation(lambda: crm_store().overview())
+
+
+@app.get("/api/v3/comercial/detalhes",dependencies=[Depends(require_integration_key)])
+def crm_detail(tipo: CRMKind,codigo: Code):
+    return crm_operation(lambda: crm_store().detail(tipo,codigo))
+
+
+@app.get("/api/v3/comercial/indicadores",dependencies=[Depends(require_integration_key)])
+def crm_indicators(data_referencia: DateText):
+    try:
+        checked_date(data_referencia)
+    except ValueError:
+        raise HTTPException(422,"Invalid reference date")
+    return crm_operation(lambda: crm_store().indicators(data_referencia))
+
+
+@app.get("/api/v3/comercial/contexto",dependencies=[Depends(require_integration_key)])
+def crm_upstream(ordem: Code | None=None,separacao: Code | None=None):
+    return crm_operation(lambda: crm_context(ordem,separacao))
+
+
+@app.get("/comercial",response_class=HTMLResponse,include_in_schema=False)
+def crm_dashboard():
+    return HTMLResponse(Path(__file__).with_name("commercial.html").read_text(encoding="utf-8"),
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})
