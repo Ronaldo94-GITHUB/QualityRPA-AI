@@ -147,10 +147,11 @@ def industrial_maintenance(data: MaintenanceInput):
 
 from pathlib import Path
 from fastapi.responses import HTMLResponse
+from app.portal import module_page, render_portal
 
 @app.get("/dashboard", response_class=HTMLResponse, include_in_schema=False)
 def industrial_dashboard():
-    return HTMLResponse(Path(__file__).with_name("dashboard.html").read_text(encoding="utf-8"),
+    return HTMLResponse(module_page("dashboard.html"),
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})
@@ -255,7 +256,7 @@ def document_agent(data: DocumentTextRequest):
 
 @app.get("/documentos", response_class=HTMLResponse, include_in_schema=False)
 def document_dashboard():
-    return HTMLResponse(Path(__file__).with_name("documents.html").read_text(encoding="utf-8"),
+    return HTMLResponse(module_page("documents.html"),
         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                  "Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"})
@@ -276,7 +277,7 @@ def erp_agent(data: ERPPreview):
 
 @app.get("/erp", response_class=HTMLResponse, include_in_schema=False)
 def erp_dashboard():
-    return HTMLResponse(Path(__file__).with_name("erp.html").read_text(encoding="utf-8"),
+    return HTMLResponse(module_page("erp.html"),
         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                  "Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"})
@@ -291,7 +292,7 @@ def consult_agent(data: AgentRequest):
 
 @app.get("/agentes", response_class=HTMLResponse, include_in_schema=False)
 def agents_dashboard():
-    return HTMLResponse(Path(__file__).with_name("agents.html").read_text(encoding="utf-8"),
+    return HTMLResponse(module_page("agents.html"),
         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                  "Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"})
@@ -309,7 +310,7 @@ def orchestrate_agents(data: WorkflowRequest):
 
 @app.get("/orquestrador", response_class=HTMLResponse, include_in_schema=False)
 def orchestrator_dashboard():
-    return HTMLResponse(Path(__file__).with_name("orchestrator.html").read_text(encoding="utf-8"),
+    return HTMLResponse(module_page("orchestrator.html"),
         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                  "Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"})
@@ -324,7 +325,7 @@ def knowledge_query(data: KnowledgeQuery):
 
 @app.get("/conhecimento", response_class=HTMLResponse, include_in_schema=False)
 def knowledge_dashboard():
-    return HTMLResponse(Path(__file__).with_name("knowledge.html").read_text(encoding="utf-8"),
+    return HTMLResponse(module_page("knowledge.html"),
         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                  "Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"})
@@ -441,7 +442,7 @@ def delete_ai_session(x_ai_session: str = Header(...)):
 
 @app.get("/inteligencia", response_class=HTMLResponse, include_in_schema=False)
 def intelligence_dashboard():
-    return HTMLResponse(Path(__file__).with_name("intelligence.html").read_text(encoding="utf-8"),
+    return HTMLResponse(module_page("intelligence.html"),
         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                  "Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"})
@@ -496,7 +497,7 @@ def automation_metrics():
 
 @app.get("/automacao", response_class=HTMLResponse, include_in_schema=False)
 def automation_dashboard():
-    return HTMLResponse(Path(__file__).with_name("automation.html").read_text(encoding="utf-8"),
+    return HTMLResponse(module_page("automation.html"),
         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                  "Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"})
@@ -550,7 +551,7 @@ def material_planning(data: MaterialPlan):
 
 @app.get("/materiais", response_class=HTMLResponse, include_in_schema=False)
 def material_dashboard():
-    return HTMLResponse(Path(__file__).with_name("materials.html").read_text(encoding="utf-8"),
+    return HTMLResponse(module_page("materials.html"),
                         headers={"Cache-Control": "no-store",
                                  "X-Content-Type-Options": "nosniff",
                                  "Referrer-Policy": "no-referrer",
@@ -616,7 +617,7 @@ def inventory_history(codigo: Code | None = None, before: int | None = Query(Non
 
 @app.get("/estoque", response_class=HTMLResponse, include_in_schema=False)
 def inventory_dashboard():
-    return HTMLResponse(Path(__file__).with_name("inventory.html").read_text(encoding="utf-8"),
+    return HTMLResponse(module_page("inventory.html"),
                         headers={"Cache-Control": "no-store",
                                  "X-Content-Type-Options": "nosniff",
                                  "Referrer-Policy": "no-referrer",
@@ -636,7 +637,7 @@ def pcm_plan(data: MaintenancePlan):
 
 @app.get("/pcm", response_class=HTMLResponse, include_in_schema=False)
 def pcm_dashboard():
-    return HTMLResponse(Path(__file__).with_name("pcm.html").read_text(encoding="utf-8"),
+    return HTMLResponse(module_page("pcm.html"),
                         headers={"Cache-Control": "no-store",
                                  "X-Content-Type-Options": "nosniff",
                                  "Referrer-Policy": "no-referrer",
@@ -704,7 +705,7 @@ def asset_schedule(data: ScheduleWindow):
 
 @app.get("/ativos", response_class=HTMLResponse, include_in_schema=False)
 def assets_dashboard():
-    return HTMLResponse(Path(__file__).with_name("assets.html").read_text(encoding="utf-8"),
+    return HTMLResponse(module_page("assets.html"),
                         headers={"Cache-Control": "no-store",
                                  "X-Content-Type-Options": "nosniff",
                                  "Referrer-Policy": "no-referrer",
@@ -765,7 +766,7 @@ def work_order_materials():
 
 @app.get("/ordens-servico", response_class=HTMLResponse, include_in_schema=False)
 def work_orders_dashboard():
-    return HTMLResponse(Path(__file__).with_name("work_orders.html").read_text(encoding="utf-8"),
+    return HTMLResponse(module_page("work_orders.html"),
                         headers={"Cache-Control":"no-store", "X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer", "X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})
@@ -853,7 +854,7 @@ def purchasing_history(codigo: Code | None = None, before: int | None = Query(No
 
 @app.get("/compras", response_class=HTMLResponse, include_in_schema=False)
 def purchasing_dashboard():
-    return HTMLResponse(Path(__file__).with_name("purchasing.html").read_text(encoding="utf-8"),
+    return HTMLResponse(module_page("purchasing.html"),
                         headers={"Cache-Control":"no-store", "X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer", "X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})
@@ -951,7 +952,7 @@ def nc_indicators(data_referencia: DateText):
 
 @app.get("/nao-conformidades", response_class=HTMLResponse, include_in_schema=False)
 def nc_dashboard():
-    return HTMLResponse(Path(__file__).with_name("nonconformities.html").read_text(encoding="utf-8"),
+    return HTMLResponse(module_page("nonconformities.html"),
                         headers={"Cache-Control":"no-store", "X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer", "X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})
@@ -1055,7 +1056,7 @@ def sgq_indicators(data_referencia: DateText):
 
 @app.get("/auditorias-qualidade",response_class=HTMLResponse,include_in_schema=False)
 def sgq_audit_dashboard():
-    return HTMLResponse(Path(__file__).with_name("quality_audits.html").read_text(encoding="utf-8"),
+    return HTMLResponse(module_page("quality_audits.html"),
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})
@@ -1170,7 +1171,7 @@ def admin_automation_preview(codigo: Code, workflow_id: AdminOperationID):
 
 @app.get("/processos-administrativos",response_class=HTMLResponse,include_in_schema=False)
 def admin_dashboard():
-    return HTMLResponse(Path(__file__).with_name("admin_processes.html").read_text(encoding="utf-8"),
+    return HTMLResponse(module_page("admin_processes.html"),
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})
@@ -1207,7 +1208,7 @@ def executive_report_download(data_referencia: DateText, equipamento: Code | Non
 
 @app.get("/gestao-empresarial",response_class=HTMLResponse,include_in_schema=False)
 def executive_dashboard():
-    return HTMLResponse(Path(__file__).with_name("executive.html").read_text(encoding="utf-8"),
+    return HTMLResponse(module_page("executive.html"),
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})
@@ -1285,7 +1286,7 @@ def project_indicators(data_referencia: DateText):
 
 @app.get("/projetos-melhoria",response_class=HTMLResponse,include_in_schema=False)
 def project_dashboard():
-    return HTMLResponse(Path(__file__).with_name("projects.html").read_text(encoding="utf-8"),
+    return HTMLResponse(module_page("projects.html"),
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})
@@ -1360,7 +1361,7 @@ def engineering_indicators():
 
 @app.get("/engenharia-processos",response_class=HTMLResponse,include_in_schema=False)
 def engineering_dashboard():
-    return HTMLResponse(Path(__file__).with_name("process_engineering.html").read_text(encoding="utf-8"),
+    return HTMLResponse(module_page("process_engineering.html"),
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})
@@ -1445,7 +1446,7 @@ def production_indicators(data_referencia: DateText):
 
 @app.get("/pcp",response_class=HTMLResponse,include_in_schema=False)
 def production_dashboard():
-    return HTMLResponse(Path(__file__).with_name("production_planning.html").read_text(encoding="utf-8"),
+    return HTMLResponse(module_page("production_planning.html"),
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})
@@ -1507,7 +1508,7 @@ def lean_indicators(data_referencia: DateText):
 
 @app.get("/lean",response_class=HTMLResponse,include_in_schema=False)
 def lean_dashboard():
-    return HTMLResponse(Path(__file__).with_name("lean.html").read_text(encoding="utf-8"),
+    return HTMLResponse(module_page("lean.html"),
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})
@@ -1591,7 +1592,7 @@ def warehouse_upstream_context(material: Code,compra: Code | None = None,ordem: 
 
 @app.get("/logistica",response_class=HTMLResponse,include_in_schema=False)
 def warehouse_dashboard():
-    return HTMLResponse(Path(__file__).with_name("warehouse.html").read_text(encoding="utf-8"),
+    return HTMLResponse(module_page("warehouse.html"),
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})
@@ -1665,7 +1666,7 @@ def cost_upstream_context(tipo: CostKind,codigo: Code):
 
 @app.get("/custos-industriais",response_class=HTMLResponse,include_in_schema=False)
 def cost_dashboard():
-    return HTMLResponse(Path(__file__).with_name("industrial_costs.html").read_text(encoding="utf-8"),
+    return HTMLResponse(module_page("industrial_costs.html"),
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})
@@ -1751,7 +1752,7 @@ def crm_upstream(ordem: Code | None=None,separacao: Code | None=None):
 
 @app.get("/comercial",response_class=HTMLResponse,include_in_schema=False)
 def crm_dashboard():
-    return HTMLResponse(Path(__file__).with_name("commercial.html").read_text(encoding="utf-8"),
+    return HTMLResponse(module_page("commercial.html"),
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})
@@ -1838,7 +1839,7 @@ def risk_upstream(tipo: Literal["producao","manutencao","qualidade"],codigo: Cod
 
 @app.get("/riscos",response_class=HTMLResponse,include_in_schema=False)
 def risk_dashboard():
-    return HTMLResponse(Path(__file__).with_name("risk_management.html").read_text(encoding="utf-8"),
+    return HTMLResponse(module_page("risk_management.html"),
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})
@@ -1908,7 +1909,7 @@ def resource_upstream(tipo: ResourceContextKind,codigo: Code):
 
 @app.get("/sustentabilidade",response_class=HTMLResponse,include_in_schema=False)
 def resource_dashboard():
-    return HTMLResponse(Path(__file__).with_name("sustainability.html").read_text(encoding="utf-8"),
+    return HTMLResponse(module_page("sustainability.html"),
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})
@@ -1997,7 +1998,16 @@ def skill_upstream(tipo: SkillContextKind,codigo: Code):
 
 @app.get("/competencias",response_class=HTMLResponse,include_in_schema=False)
 def skill_dashboard():
-    return HTMLResponse(Path(__file__).with_name("competencies.html").read_text(encoding="utf-8"),
+    return HTMLResponse(module_page("competencies.html"),
+                        headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
+                                 "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
+                                 "Content-Security-Policy":DASHBOARD_CSP})
+
+
+# IND21: professional entry point to the independent local module catalogue.
+@app.get("/central", response_class=HTMLResponse, include_in_schema=False)
+def professional_portal():
+    return HTMLResponse(render_portal(),
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})

@@ -36,11 +36,18 @@ def request(base, path, *, key=None, payload=None):
 def verify(base, key):
     status, _, data = request(base, "/health")
     assert status == 200 and json.loads(data)["status"] == "online"
-    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras", "/nao-conformidades", "/auditorias-qualidade", "/processos-administrativos", "/gestao-empresarial", "/projetos-melhoria", "/engenharia-processos", "/pcp", "/lean", "/logistica", "/custos-industriais", "/comercial", "/riscos", "/sustentabilidade", "/competencias"):
-        status, headers, _ = request(base, path)
+    # IND21: actual HTTP catalogue navigation and security headers.
+    module_paths = ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras", "/nao-conformidades", "/auditorias-qualidade", "/processos-administrativos", "/gestao-empresarial", "/projetos-melhoria", "/engenharia-processos", "/pcp", "/lean", "/logistica", "/custos-industriais", "/comercial", "/riscos", "/sustentabilidade", "/competencias", "/documentos", "/erp", "/agentes", "/orquestrador")
+    for path in ("/central", *module_paths):
+        status, headers, body = request(base, path)
         headers = {k.lower(): v for k, v in headers.items()}
         assert status == 200 and headers.get("cache-control") == "no-store"
         assert "frame-ancestors 'none'" in headers.get("content-security-policy", "")
+        if path == "/central":
+            for module in module_paths:
+                assert ('href="' + module + '"').encode() in body
+        else:
+            assert body.count(b'href="/central"') == 1
     payload = {
         "request_id": "ci-synthetic-1",
         "ttl_seconds": 60,
@@ -826,6 +833,7 @@ def main():
                     proc.kill()
                     proc.wait(timeout=10)
     print("LOOPBACK_RUNTIME_SMOKE=PASS")
+    print("PORTAL_RUNTIME=PASS")
     print("SYNTHETIC_INVENTORY_RUNTIME=PASS")
     print("SYNTHETIC_PCM_RUNTIME=PASS")
     print("SYNTHETIC_ASSETS_RUNTIME=PASS")

@@ -54,6 +54,9 @@ jobs:
         run: |
           "${{ matrix.python }}" -m compileall -q app scripts tests
           "${{ matrix.python }}" -m pytest tests -q
+      - name: IND21 frontend fixture regression
+        if: github.ref == 'refs/heads/development/qualityrpa-v3'
+        run: node scripts/portal_frontend_smoke.js
       - name: Real loopback runtime smoke test
         run: |
           "${{ matrix.python }}" scripts/ci_runtime_smoke.py
