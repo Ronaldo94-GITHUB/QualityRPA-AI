@@ -36,7 +36,7 @@ def request(base, path, *, key=None, payload=None):
 def verify(base, key):
     status, _, data = request(base, "/health")
     assert status == 200 and json.loads(data)["status"] == "online"
-    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos"):
+    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico"):
         status, headers, _ = request(base, path)
         headers = {k.lower(): v for k, v in headers.items()}
         assert status == 200 and headers.get("cache-control") == "no-store"
@@ -140,6 +140,37 @@ def verify(base, key):
     status,_,data=request(base,assets_url+"/conclusoes",key=key)
     assert status == 200 and len(json.loads(data)["conclusoes"]) == 1
 
+    orders_url="/api/v3/os"
+    order={"codigo":"DEMO-OS-P1","equipamento":"DEMO-M1","tipo":"preventiva",
+           "plano":"DEMO-PM-1","ciclo":"2027-01-27"}
+    assert request(base,orders_url,payload=order)[0] == 401
+    status,_,data=request(base,orders_url,key=key,payload=order)
+    assert status == 201 and json.loads(data)["ordem"]["status"] == "aberta"
+    assert not json.loads(data)["execucao_operacional"]
+    assert request(base,orders_url,key=key,payload={**order,"codigo":"DEMO-OS-P2"})[0] == 409
+    status,_,data=request(base,orders_url+"/materiais",key=key)
+    assert status == 200 and json.loads(data)["necessidades"][0]["saldo_simulado"] == 4
+    event={"operacao_id":uuid4().hex,"codigo":"DEMO-OS-P1","estado_esperado":"aberta",
+           "acao":"aprovar","responsavel_demo":"DEMO-REVISOR","confirma_simulacao":True}
+    assert request(base,orders_url+"/transicoes",key=key,payload={**event,"acao":"concluir"})[0] == 409
+    status,_,data=request(base,orders_url+"/transicoes",key=key,payload=event)
+    assert status == 201 and json.loads(data)["evento"]["estado_novo"] == "aprovada"
+    assert request(base,orders_url+"/transicoes",key=key,payload=event)[2] == data
+    event.update(operacao_id=uuid4().hex,estado_esperado="aprovada",acao="iniciar")
+    assert request(base,orders_url+"/transicoes",key=key,payload=event)[0] == 201
+    event.update(operacao_id=uuid4().hex,estado_esperado="em_atendimento",acao="concluir")
+    assert request(base,orders_url+"/transicoes",key=key,payload=event)[0] == 201
+    status,_,data=request(base,orders_url+"?status=concluida",key=key)
+    assert status == 200 and len(json.loads(data)["ordens"]) == 1
+    status,_,data=request(base,orders_url+"/historico",key=key)
+    assert status == 200 and len(json.loads(data)["eventos"]) == 3
+    status,_,data=request(base,assets_url+"/planos",key=key)
+    assert status == 200 and json.loads(data)["planos"][0]["proximo_vencimento"] == "2027-01-27"
+    status,_,data=request(base,materials_url,key=key)
+    assert status == 200 and json.loads(data)["materiais"][0]["disponivel"] == 10
+    status,_,data=request(base,movements_url,key=key)
+    assert status == 200 and len(json.loads(data)["movimentos"]) == 2
+
 
 def main():
     root = Path(__file__).resolve().parents[1]
@@ -160,6 +191,7 @@ def main():
             "QUALITYRPA_HISTORY_PATH": str(data / "history.sqlite"),
             "QUALITYRPA_INVENTORY_PATH": str(data / "inventory.sqlite"),
             "QUALITYRPA_ASSETS_PATH": str(data / "assets.sqlite"),
+            "QUALITYRPA_WORK_ORDERS_PATH": str(data / "orders.sqlite"),
             "QUALITYRPA_AI_AUDIT_PATH": str(data / "audit.sqlite"),
         })
         base = f"http://127.0.0.1:{port}"
@@ -194,6 +226,7 @@ def main():
     print("SYNTHETIC_INVENTORY_RUNTIME=PASS")
     print("SYNTHETIC_PCM_RUNTIME=PASS")
     print("SYNTHETIC_ASSETS_RUNTIME=PASS")
+    print("SYNTHETIC_WORK_ORDERS_RUNTIME=PASS")
     print("DATABASE_SCOPE=DISPOSABLE_SYNTHETIC")
     print("PRODUCTION_PROMOTION=BLOCKED")
 

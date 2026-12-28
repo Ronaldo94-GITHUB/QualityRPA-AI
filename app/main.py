@@ -564,7 +564,7 @@ def inventory_store():
     if not path:
         raise HTTPException(503, "Inventory disabled")
     resolved = Path(path).resolve()
-    for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH", "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_ASSETS_PATH"):
+    for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH", "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_ASSETS_PATH", "QUALITYRPA_WORK_ORDERS_PATH"):
         other = os.getenv(variable)
         if other and resolved == Path(other).resolve():
             raise HTTPException(503, "Inventory path must be separate")
@@ -651,7 +651,7 @@ def asset_store():
         raise HTTPException(503, "Assets disabled")
     resolved = Path(path).resolve()
     for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH",
-                     "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_INVENTORY_PATH"):
+                     "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_INVENTORY_PATH", "QUALITYRPA_WORK_ORDERS_PATH"):
         other = os.getenv(variable)
         if other and resolved == Path(other).resolve():
             raise HTTPException(503, "Asset path must be separate")
@@ -704,3 +704,61 @@ def assets_dashboard():
                                  "Referrer-Policy": "no-referrer",
                                  "X-Frame-Options": "DENY",
                                  "Content-Security-Policy": DASHBOARD_CSP})
+
+
+# IND05: demonstrative service orders, no real dispatch, financial or stock effects.
+from app.work_orders import (
+    WorkOrderStore, WorkOrderCreate, OrderTransition, OrderStatus,
+    OrderConflict, OrderMissing, order_material_snapshot,
+)
+
+def work_order_store():
+    path = os.getenv("QUALITYRPA_WORK_ORDERS_PATH")
+    if not path:
+        raise HTTPException(503, "Work orders disabled")
+    resolved = Path(path).resolve()
+    for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH",
+                     "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_INVENTORY_PATH", "QUALITYRPA_ASSETS_PATH"):
+        other = os.getenv(variable)
+        if other and resolved == Path(other).resolve():
+            raise HTTPException(503, "Work order path must be separate")
+    return WorkOrderStore(resolved)
+
+def work_order_operation(operation):
+    try:
+        return inventory_response(**operation(), execucao_operacional=False)
+    except OrderConflict:
+        raise HTTPException(409, "Order or transition conflict")
+    except OrderMissing:
+        raise HTTPException(404, "Order, asset or plan not registered")
+    except (sqlite3.Error, OSError):
+        raise HTTPException(503, "Work orders unavailable")
+
+@app.post("/api/v3/os", status_code=201, dependencies=[Depends(require_integration_key)])
+def work_order_create(data: WorkOrderCreate):
+    return work_order_operation(lambda: {"ordem":work_order_store().create(data,asset_store())})
+
+@app.get("/api/v3/os", dependencies=[Depends(require_integration_key)])
+def work_order_list(status: OrderStatus | None = None, equipamento: Code | None = None):
+    return work_order_operation(lambda: {"ordens":work_order_store().list_orders(status,equipamento)})
+
+@app.post("/api/v3/os/transicoes", status_code=201, dependencies=[Depends(require_integration_key)])
+def work_order_transition(data: OrderTransition):
+    return work_order_operation(lambda: {"evento":work_order_store().transition(data)})
+
+@app.get("/api/v3/os/historico", dependencies=[Depends(require_integration_key)])
+def work_order_history(codigo: Code | None = None, before: int | None = Query(None, ge=1,le=9223372036854775807),
+                       limit: int = Query(100,ge=1,le=100)):
+    return work_order_operation(lambda: work_order_store().history(codigo,before,limit))
+
+@app.get("/api/v3/os/materiais", dependencies=[Depends(require_integration_key)])
+def work_order_materials():
+    return work_order_operation(lambda: order_material_snapshot(
+        work_order_store().list_orders(),inventory_store().list_materials()))
+
+@app.get("/ordens-servico", response_class=HTMLResponse, include_in_schema=False)
+def work_orders_dashboard():
+    return HTMLResponse(Path(__file__).with_name("work_orders.html").read_text(encoding="utf-8"),
+                        headers={"Cache-Control":"no-store", "X-Content-Type-Options":"nosniff",
+                                 "Referrer-Policy":"no-referrer", "X-Frame-Options":"DENY",
+                                 "Content-Security-Policy":DASHBOARD_CSP})
