@@ -36,7 +36,7 @@ def request(base, path, *, key=None, payload=None):
 def verify(base, key):
     status, _, data = request(base, "/health")
     assert status == 200 and json.loads(data)["status"] == "online"
-    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras", "/nao-conformidades", "/auditorias-qualidade", "/processos-administrativos", "/gestao-empresarial", "/projetos-melhoria", "/engenharia-processos", "/pcp", "/lean", "/logistica", "/custos-industriais", "/comercial", "/riscos", "/sustentabilidade"):
+    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras", "/nao-conformidades", "/auditorias-qualidade", "/processos-administrativos", "/gestao-empresarial", "/projetos-melhoria", "/engenharia-processos", "/pcp", "/lean", "/logistica", "/custos-industriais", "/comercial", "/riscos", "/sustentabilidade", "/competencias"):
         status, headers, _ = request(base, path)
         headers = {k.lower(): v for k, v in headers.items()}
         assert status == 200 and headers.get("cache-control") == "no-store"
@@ -676,6 +676,49 @@ def verify(base, key):
     assert status==200 and json.loads(data)["referencia"]["dados"]["tipo"]=="producao"
     assert request(base,pcp+"/detalhes?codigo=DEMO-TURNO1",key=key)[2]==production_before
 
+    # IND20: synthetic skills matrix and training review; no operating clearance.
+    skills="/api/v3/competencias"
+    role={"codigo":"DEMO-F1","area":"producao","requisitos":[
+          {"competencia":"DEMO-H1","nivel_requerido":3,"exige_validade":False},
+          {"competencia":"DEMO-H2","nivel_requerido":3,"exige_validade":True}],"confirma_simulacao":True}
+    assert request(base,skills+"/funcoes",payload=role)[0]==401
+    assert request(base,skills+"/funcoes",key=key,payload=role)[0]==201
+    assessment={"codigo":"DEMO-AV1","funcao":"DEMO-F1","perfil_demo":"DEMO-PERFIL1","responsavel_demo":"DEMO-RESP",
+                "data_referencia":"2026-12-20","prazo":"2026-12-25","confirma_simulacao":True,"observacoes":[
+                {"competencia":"DEMO-H1","nivel_declarado":3,"evidencia_demo":"DEMO-E1"},
+                {"competencia":"DEMO-H2","nivel_declarado":1,"evidencia_demo":"DEMO-E2","validade_ate":"2026-12-24"}]}
+    status,_,data=request(base,skills+"/avaliacoes",key=key,payload=assessment)
+    result=json.loads(data)
+    assert status==201 and result["avaliacao"]["status"]=="rascunho"
+    for flag in ("acao_autorizada","qualificacao_real_certificada","treinamento_real_verificado","decisao_trabalhista","autorizacao_operacional"):
+        assert not result[flag]
+    def skill_event(kind,code,action,state,actor="DEMO-RESP",**extra):
+        return {"tipo":kind,"codigo":code,"operacao_id":uuid4().hex,"acao":action,"estado_esperado":state,
+                "ator_demo":actor,"evidencia_demo":"DEMO-EVID","data_evento":"2026-12-22","confirma_simulacao":True,**extra}
+    assert request(base,skills+"/eventos",key=key,payload=skill_event("avaliacao","DEMO-AV1","submeter","rascunho"))[0]==201
+    assert request(base,skills+"/eventos",key=key,payload=skill_event("avaliacao","DEMO-AV1","aprovar","em_revisao"))[0]==409
+    e=skill_event("avaliacao","DEMO-AV1","aprovar","em_revisao","DEMO-REV")
+    status,_,data=request(base,skills+"/eventos",key=key,payload=e)
+    assert status==201 and request(base,skills+"/eventos",key=key,payload=e)[2]==data
+    status,_,data=request(base,skills+"/matriz?codigo=DEMO-AV1&data_referencia=2026-12-27",key=key)
+    assert status==200 and json.loads(data)["matriz"][1]["situacao"]=="vencida"
+    av_before=request(base,skills+"/detalhes?tipo=avaliacao&codigo=DEMO-AV1",key=key)[2]
+    training={"codigo":"DEMO-PL1","avaliacao":"DEMO-AV1","competencia":"DEMO-H2","treinamento_demo":"DEMO-CURSO",
+              "modalidade":"curso","minutos_planejados":120,"data_referencia":"2026-12-26","prazo":"2026-12-30",
+              "responsavel_demo":"DEMO-RESP","confirma_simulacao":True}
+    assert request(base,skills+"/planos",key=key,payload=training)[0]==201
+    assert request(base,skills+"/eventos",key=key,payload=skill_event("plano","DEMO-PL1","submeter","planejado",
+                   data_evento="2026-12-27",minutos_declarados=90))[0]==201
+    assert request(base,skills+"/eventos",key=key,payload=skill_event("plano","DEMO-PL1","aprovar","em_revisao","DEMO-REV",
+                   data_evento="2026-12-27"))[0]==201
+    assert request(base,skills+"/detalhes?tipo=avaliacao&codigo=DEMO-AV1",key=key)[2]==av_before
+    status,_,data=request(base,skills+"/indicadores?data_referencia=2026-12-29",key=key)
+    assert status==200 and json.loads(data)["competencias_cobertura_pct"]==50
+    assert json.loads(data)["competencias_minutos_treinamento_revisados"]==90
+    status,_,data=request(base,skills+"/contexto?tipo=producao&codigo=DEMO-OP1",key=key)
+    assert status==200 and json.loads(data)["referencia"]["dados"]["conformes_declarados"]==96
+    assert request(base,pcp+"/detalhes?codigo=DEMO-TURNO1",key=key)[2]==production_before
+
     # Executive consolidation uses only existing synthetic ledgers, no writes.
     capture={"kind":"production","sector":"DEMO-PRODUCAO","equipment":"DEMO-M1",
              "result":{"oee_pct":81.25,"units_per_running_hour":57.14},"capture_id":"executive-demo"}
@@ -685,7 +728,7 @@ def verify(base, key):
     assert request(base,executive+"/resumo"+query)[0] == 401
     status,_,data=request(base,executive+"/resumo"+query,key=key)
     result=json.loads(data)
-    assert status == 200 and result["fontes_disponiveis"] == 18
+    assert status == 200 and result["fontes_disponiveis"] == 19
     assert result["somente_leitura"] and not result["execucao_operacional"]
     assert not result["acao_autorizada"] and not result["leitura_atomica_global"]
     modules=result["modulos"]
@@ -708,6 +751,7 @@ def verify(base, key):
     assert modules["riscos"]["indicadores"]["riscos_moderados"] == 1
     assert modules["riscos"]["indicadores"]["continuidade_metas_pct"] == 100
     assert modules["sustentabilidade"]["indicadores"]["recursos_metas_atingidas"] == 2
+    assert modules["competencias"]["indicadores"]["competencias_cobertura_pct"] == 50
     assert modules["industrial"]["indicadores"]["ultimo_oee_pct"] == 81.25
     assert modules["automacao"]["indicadores"]["aprovados"] == 1
     assert result["metas"][1]["status"] == "atingida"
@@ -750,6 +794,7 @@ def main():
             "QUALITYRPA_CRM_PATH": str(data / "crm.sqlite"),
             "QUALITYRPA_RISK_PATH": str(data / "risks.sqlite"),
             "QUALITYRPA_RESOURCES_PATH": str(data / "resources.sqlite"),
+            "QUALITYRPA_SKILLS_PATH": str(data / "skills.sqlite"),
             "QUALITYRPA_AI_AUDIT_PATH": str(data / "audit.sqlite"),
         })
         base = f"http://127.0.0.1:{port}"
@@ -799,6 +844,7 @@ def main():
     print("SYNTHETIC_CRM_RUNTIME=PASS")
     print("SYNTHETIC_RISK_RUNTIME=PASS")
     print("SYNTHETIC_RESOURCE_RUNTIME=PASS")
+    print("SYNTHETIC_SKILLS_RUNTIME=PASS")
     print("DATABASE_SCOPE=DISPOSABLE_SYNTHETIC")
     print("PRODUCTION_PROMOTION=BLOCKED")
 

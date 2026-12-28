@@ -1076,7 +1076,7 @@ def same_configured_path(path, other):
 
 
 def reject_special_ledger_collision(path):
-    for variable in ("QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH","QUALITYRPA_CRM_PATH","QUALITYRPA_RISK_PATH","QUALITYRPA_RESOURCES_PATH"):
+    for variable in ("QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH","QUALITYRPA_CRM_PATH","QUALITYRPA_RISK_PATH","QUALITYRPA_RESOURCES_PATH","QUALITYRPA_SKILLS_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Demonstration ledgers must be separate")
 
@@ -1087,7 +1087,7 @@ def admin_store():
         raise HTTPException(503,"Administrative processes disabled")
     for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
-                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH","QUALITYRPA_CRM_PATH","QUALITYRPA_RISK_PATH","QUALITYRPA_RESOURCES_PATH"):
+                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH","QUALITYRPA_CRM_PATH","QUALITYRPA_RISK_PATH","QUALITYRPA_RESOURCES_PATH","QUALITYRPA_SKILLS_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Administrative database must be separate")
     return AdminStore(Path(path).resolve())
@@ -1225,7 +1225,7 @@ def project_store():
         raise HTTPException(503,"Improvement projects disabled")
     for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
-                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_ADMIN_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH","QUALITYRPA_CRM_PATH","QUALITYRPA_RISK_PATH","QUALITYRPA_RESOURCES_PATH"):
+                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_ADMIN_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH","QUALITYRPA_CRM_PATH","QUALITYRPA_RISK_PATH","QUALITYRPA_RESOURCES_PATH","QUALITYRPA_SKILLS_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Project database must be separate")
     return ProjectStore(Path(path).resolve())
@@ -1304,7 +1304,7 @@ def engineering_store():
     for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
                      "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH",
-                     "QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH","QUALITYRPA_CRM_PATH","QUALITYRPA_RISK_PATH","QUALITYRPA_RESOURCES_PATH"):
+                     "QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH","QUALITYRPA_CRM_PATH","QUALITYRPA_RISK_PATH","QUALITYRPA_RESOURCES_PATH","QUALITYRPA_SKILLS_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Engineering database must be separate")
     return EngineeringStore(Path(path).resolve())
@@ -1909,6 +1909,95 @@ def resource_upstream(tipo: ResourceContextKind,codigo: Code):
 @app.get("/sustentabilidade",response_class=HTMLResponse,include_in_schema=False)
 def resource_dashboard():
     return HTMLResponse(Path(__file__).with_name("sustainability.html").read_text(encoding="utf-8"),
+                        headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
+                                 "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
+                                 "Content-Security-Policy":DASHBOARD_CSP})
+
+# IND20: role and learning scenarios only; no personnel decisions or operating clearance.
+from app.competencies import (SkillStore, SkillConflict, SkillMissing, Role as SkillRole,
+    Assessment as SkillAssessment, Plan as SkillPlan, Event as SkillEvent,
+    Kind as SkillKind, ContextKind as SkillContextKind, context as skill_context)
+
+
+def skill_store():
+    path=os.getenv("QUALITYRPA_SKILLS_PATH")
+    if not path:
+        raise HTTPException(503,"Skill ledger disabled")
+    for variable in PRODUCTION_LEDGER_PATHS:
+        if variable!="QUALITYRPA_SKILLS_PATH" and same_configured_path(path,os.getenv(variable)):
+            raise HTTPException(503,"Skill database must be separate")
+    return SkillStore(Path(path).resolve())
+
+
+def skill_operation(operation):
+    try:
+        return inventory_response(**{**operation(),"identidades_verificadas":False,"execucao_operacional":False,
+            "qualificacao_real_certificada":False,"treinamento_real_verificado":False,"decisao_trabalhista":False,
+            "autorizacao_operacional":False,"perfil_real_avaliado":False,"competencia_atualizada_automaticamente":False})
+    except SkillConflict:
+        raise HTTPException(409,"Skill record, date, state or declared actor conflict")
+    except SkillMissing:
+        raise HTTPException(404,"Skill record not registered")
+    except (OSError,sqlite3.Error,ValueError,KeyError,TypeError):
+        raise HTTPException(503,"Skill ledger unavailable")
+
+
+@app.post("/api/v3/competencias/funcoes",status_code=201,dependencies=[Depends(require_integration_key)])
+def skill_role(data: SkillRole):
+    return skill_operation(lambda: {"funcao":skill_store().create(data)})
+
+
+@app.post("/api/v3/competencias/avaliacoes",status_code=201,dependencies=[Depends(require_integration_key)])
+def skill_assessment(data: SkillAssessment):
+    return skill_operation(lambda: {"avaliacao":skill_store().create(data)})
+
+
+@app.post("/api/v3/competencias/planos",status_code=201,dependencies=[Depends(require_integration_key)])
+def skill_plan(data: SkillPlan):
+    return skill_operation(lambda: {"plano":skill_store().create(data)})
+
+
+@app.post("/api/v3/competencias/eventos",status_code=201,dependencies=[Depends(require_integration_key)])
+def skill_event(data: SkillEvent):
+    return skill_operation(lambda: {"evento":skill_store().event(data)})
+
+
+@app.get("/api/v3/competencias/resumo",dependencies=[Depends(require_integration_key)])
+def skill_overview():
+    return skill_operation(lambda: skill_store().overview())
+
+
+@app.get("/api/v3/competencias/detalhes",dependencies=[Depends(require_integration_key)])
+def skill_detail(tipo: SkillKind,codigo: Code):
+    return skill_operation(lambda: skill_store().detail(tipo,codigo))
+
+
+@app.get("/api/v3/competencias/matriz",dependencies=[Depends(require_integration_key)])
+def skill_matrix(codigo: Code,data_referencia: DateText):
+    try:
+        checked_date(data_referencia)
+    except ValueError:
+        raise HTTPException(422,"Invalid reference date")
+    return skill_operation(lambda: skill_store().matrix(codigo,data_referencia))
+
+
+@app.get("/api/v3/competencias/indicadores",dependencies=[Depends(require_integration_key)])
+def skill_indicators(data_referencia: DateText):
+    try:
+        checked_date(data_referencia)
+    except ValueError:
+        raise HTTPException(422,"Invalid reference date")
+    return skill_operation(lambda: skill_store().indicators(data_referencia))
+
+
+@app.get("/api/v3/competencias/contexto",dependencies=[Depends(require_integration_key)])
+def skill_upstream(tipo: SkillContextKind,codigo: Code):
+    return skill_operation(lambda: skill_context(tipo,codigo))
+
+
+@app.get("/competencias",response_class=HTMLResponse,include_in_schema=False)
+def skill_dashboard():
+    return HTMLResponse(Path(__file__).with_name("competencies.html").read_text(encoding="utf-8"),
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})

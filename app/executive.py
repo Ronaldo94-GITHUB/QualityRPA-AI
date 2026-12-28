@@ -30,6 +30,8 @@ from app.risk_management import APP_ID as RISK_ID, risk_metrics, TABLES as RISK_
 
 from app.sustainability import APP_ID as RESOURCE_ID, resource_metrics, TABLES as RESOURCE_TABLES
 
+from app.competencies import APP_ID as SKILL_ID, skill_metrics, TABLES as SKILL_TABLES
+
 # No store constructors: reporting never creates or migrates databases.
 # Each source has an independent read transaction. No cross-ledger atomicity.
 SOURCES = {
@@ -49,6 +51,7 @@ SOURCES = {
     "crm": ("QUALITYRPA_CRM_PATH", CRM_ID, CRM_TABLES),
     "riscos": ("QUALITYRPA_RISK_PATH", RISK_ID, RISK_TABLES),
     "sustentabilidade": ("QUALITYRPA_RESOURCES_PATH", RESOURCE_ID, RESOURCE_TABLES),
+    "competencias": ("QUALITYRPA_SKILLS_PATH", SKILL_ID, SKILL_TABLES),
     "industrial": ("QUALITYRPA_HISTORY_PATH", 0, {"history","history_requests"}),
     "automacao": ("QUALITYRPA_AUTOMATION_PATH", 0, {"workflows"}),
 }
@@ -57,7 +60,7 @@ LABELS = {
     "ordens_servico":"Ordens de serviço", "compras":"Compras e suprimentos",
     "qualidade":"Não conformidades", "sgq":"Auditorias e documentos",
     "administrativo":"Processos administrativos", "projetos":"Projetos e melhoria contínua", "engenharia":"Engenharia de processos", "pcp":"Planejamento e controle da produção", "industrial":"Histórico industrial",
-    "sustentabilidade":"Energia, recursos e sustentabilidade", "riscos":"Riscos e continuidade", "crm":"Comercial e atendimento", "automacao":"Automation Center", "custos":"Custos industriais e produtividade", "logistica":"Logística e gestão de armazéns", "lean":"Lean Manufacturing e Kaizen",
+    "competencias":"Competências e treinamentos", "sustentabilidade":"Energia, recursos e sustentabilidade", "riscos":"Riscos e continuidade", "crm":"Comercial e atendimento", "automacao":"Automation Center", "custos":"Custos industriais e produtividade", "logistica":"Logística e gestão de armazéns", "lean":"Lean Manufacturing e Kaizen",
 }
 
 
@@ -169,6 +172,8 @@ def read_metrics(db, source, reference, equipment, clock):
         return {k:v for k,v in risk_metrics(db,reference).items() if not k.startswith("matriz_")}
     if source == "sustentabilidade":
         return resource_metrics(db,reference)
+    if source == "competencias":
+        return skill_metrics(db,reference)
     if source == "industrial":
         # History records are client-reported, not verified. Only consider
         # demo-labelled records. No mixed-equipment OEE or raw content leaks.
@@ -276,7 +281,7 @@ def overview(reference,equipment=None,targets=None,environ=None,clock=time.time)
     alerts=[]
     for source,metric in (("estoque","abaixo_minimo"),("pcm","preventivas_atrasadas"),("ordens_servico","atrasadas"),
                           ("compras","aguardando_aprovacao"),("qualidade","atrasadas"),("sgq","planejadas_atrasadas"),
-                          ("administrativo","atrasadas"),("projetos","atrasados"),("projetos","tarefas_atrasadas"),("engenharia","mapas_com_deficit_capacidade"),("pcp","ordens_pcp_atrasadas"),("pcp","ordens_pcp_programadas_apos_prazo"),("lean","lean_atrasados"),("logistica","lotes_vencidos"),("logistica","contagens_divergentes"),("custos","custos_atrasados"),("crm","crm_oportunidades_atrasadas"),("crm","crm_pedidos_atrasados"),("crm","crm_atendimentos_atrasados"),("riscos","riscos_criticos"),("riscos","riscos_revisoes_atrasadas"),("riscos","mitigacoes_atrasadas"),("riscos","incidentes_atrasados"),("riscos","continuidade_atrasadas"),("sustentabilidade","recursos_atrasados"),("automacao","expirados")):
+                          ("administrativo","atrasadas"),("projetos","atrasados"),("projetos","tarefas_atrasadas"),("engenharia","mapas_com_deficit_capacidade"),("pcp","ordens_pcp_atrasadas"),("pcp","ordens_pcp_programadas_apos_prazo"),("lean","lean_atrasados"),("logistica","lotes_vencidos"),("logistica","contagens_divergentes"),("custos","custos_atrasados"),("crm","crm_oportunidades_atrasadas"),("crm","crm_pedidos_atrasados"),("crm","crm_atendimentos_atrasados"),("riscos","riscos_criticos"),("riscos","riscos_revisoes_atrasadas"),("riscos","mitigacoes_atrasadas"),("riscos","incidentes_atrasados"),("riscos","continuidade_atrasadas"),("sustentabilidade","recursos_atrasados"),("competencias","competencias_revisoes_atrasadas"),("competencias","competencias_planos_atrasados"),("competencias","competencias_validade_vencida"),("automacao","expirados")):
         value=modules[source]["indicadores"].get(metric)
         if value is not None and value>0:
             alerts.append({"fonte":source,"indicador":metric,"quantidade":value})

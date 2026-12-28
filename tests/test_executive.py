@@ -18,6 +18,7 @@ from app.industrial_costs import CostStore
 from app.commercial import CommercialStore
 from app.risk_management import RiskStore
 from app.sustainability import ResourceStore
+from app.competencies import SkillStore
 from app.inventory import InventoryStore, MaterialCreate
 from app.assets import AssetStore, AssetCreate, PreventiveCreate
 from app.work_orders import WorkOrderStore
@@ -46,7 +47,7 @@ class ExecutiveTests(unittest.TestCase):
     def test_missing_and_disabled_are_not_zero_or_created(self):
         r=self.read()
         self.assertEqual(r["fontes_disponiveis"],0)
-        self.assertEqual(r["fontes_total"],18)
+        self.assertEqual(r["fontes_total"],19)
         self.assertTrue(all(m["status"]=="arquivo_ausente" and m["indicadores"]=={} for m in r["modulos"].values()))
         self.assertTrue(all(g["status"]=="sem_dados" for g in r["metas"]))
         self.assertFalse(any(p.exists() for p in self.paths.values()))
@@ -73,6 +74,7 @@ class ExecutiveTests(unittest.TestCase):
         CommercialStore(self.paths["crm"])
         RiskStore(self.paths["riscos"])
         ResourceStore(self.paths["sustentabilidade"])
+        SkillStore(self.paths["competencias"])
         admin=AdminStore(self.paths["administrativo"])
         admin.create_process(Process(**process()))
         admin.create_request(Request(**opening()))
@@ -84,7 +86,7 @@ class ExecutiveTests(unittest.TestCase):
         history.save("production","REAL-SECTOR","DEMO-M1",{"oee_pct":99.99})
         before={k:p.read_bytes() for k,p in self.paths.items()}
         report=self.read("DEMO-M1")
-        self.assertEqual(report["fontes_disponiveis"],18)
+        self.assertEqual(report["fontes_disponiveis"],19)
         m={k:v["indicadores"] for k,v in report["modulos"].items()}
         self.assertEqual(m["estoque"]["abaixo_minimo"],1)
         self.assertEqual(m["pcm"]["preventivas_atrasadas"],1)
