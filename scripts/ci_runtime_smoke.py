@@ -36,7 +36,7 @@ def request(base, path, *, key=None, payload=None):
 def verify(base, key):
     status, _, data = request(base, "/health")
     assert status == 200 and json.loads(data)["status"] == "online"
-    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras", "/nao-conformidades", "/auditorias-qualidade", "/processos-administrativos", "/gestao-empresarial", "/projetos-melhoria", "/engenharia-processos", "/pcp", "/lean"):
+    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras", "/nao-conformidades", "/auditorias-qualidade", "/processos-administrativos", "/gestao-empresarial", "/projetos-melhoria", "/engenharia-processos", "/pcp", "/lean", "/logistica"):
         status, headers, _ = request(base, path)
         headers = {k.lower(): v for k, v in headers.items()}
         assert status == 200 and headers.get("cache-control") == "no-store"
@@ -471,6 +471,43 @@ def verify(base, key):
     status,_,data=request(base,lean+"/detalhes?codigo=DEMO-LEAN1",key=key)
     assert status==200 and len(json.loads(data)["eventos"])==2
 
+    # Warehouse: separate synthetic receipts, FEFO reservations, expeditions and counts.
+    warehouse="/api/v3/logistica"
+    production_before=request(base,pcp+"/detalhes?codigo=DEMO-TURNO1",key=key)[2]
+    loc={"codigo":"DEMO-A1","unidade":"UN","capacidade":100,"confirma_simulacao":True}
+    assert request(base,warehouse+"/enderecos",payload=loc)[0]==401
+    assert request(base,warehouse+"/enderecos",key=key,payload=loc)[0]==201
+    lot={"codigo":"DEMO-LOTE1","material":"DEMO-SMOKE","endereco":"DEMO-A1","unidade":"UN","quantidade":30,
+         "data_recebimento":"2026-12-26","validade":"2027-02-01","compra_demo":"DEMO-SC-1",
+         "responsavel_demo":"DEMO-RECEB","confirma_simulacao":True}
+    assert request(base,warehouse+"/recebimentos",key=key,payload=lot)[0]==201
+    assert request(base,warehouse+"/recebimentos",key=key,payload={**lot,"codigo":"DEMO-LOTE2","validade":"2027-01-15"})[0]==201
+    pick={"codigo":"DEMO-PICK1","material":"DEMO-SMOKE","unidade":"UN","quantidade":40,
+          "politica":"FEFO","data_referencia":"2026-12-29","ordem_pcp_demo":"DEMO-OP1",
+          "responsavel_demo":"DEMO-PICK","confirma_simulacao":True}
+    status,_,data=request(base,warehouse+"/separacoes",key=key,payload=pick)
+    assert status==201 and json.loads(data)["separacao"]["alocacoes"][0]["lote"]=="DEMO-LOTE2"
+    assert request(base,warehouse+"/separacoes",key=key,payload={**pick,"codigo":"DEMO-PICK2","quantidade":21})[0]==409
+    decision={"codigo":"DEMO-PICK1","operacao_id":uuid4().hex,"estado_esperado":"separado","acao":"expedir",
+              "data_referencia":"2026-12-29","ator_demo":"DEMO-REV","evidencia_demo":"DEMO-EVID","confirma_simulacao":True}
+    assert request(base,warehouse+"/eventos",key=key,payload={**decision,"ator_demo":"DEMO-PICK"})[0]==409
+    status,_,data=request(base,warehouse+"/eventos",key=key,payload=decision)
+    assert status==201 and request(base,warehouse+"/eventos",key=key,payload=decision)[2]==data
+    assert not json.loads(data)["estoque_externo_movimentado"] and not json.loads(data)["expedicao_real"]
+    count={"codigo":"DEMO-CONT1","lote":"DEMO-LOTE1","quantidade_contada":19,"data_referencia":"2026-12-29",
+           "responsavel_demo":"DEMO-CONT","evidencia_demo":"DEMO-EVID","confirma_simulacao":True}
+    status,_,data=request(base,warehouse+"/contagens",key=key,payload=count)
+    assert status==201 and json.loads(data)["contagem"]["divergencia"]==-1
+    status,_,data=request(base,warehouse+"/rastrear?lote=DEMO-LOTE1",key=key)
+    assert status==200 and json.loads(data)["lote"]["saldo"]==20 and len(json.loads(data)["eventos"])==1
+    status,_,data=request(base,warehouse+"/contexto?material=DEMO-SMOKE&compra=DEMO-SC-1&ordem=DEMO-OP1",key=key)
+    ctx=json.loads(data)
+    assert status==200 and ctx["estoque"]["dados"]["encontrado"]
+    assert ctx["compras"]["dados"]["situacao"]=="recebida" and ctx["pcp"]["dados"]["demanda_bruta"]==100
+    assert request(base,materials_url,key=key)[2]==pcp_stock_before
+    assert request(base,purchase_url,key=key)[2]==purchases_before
+    assert request(base,pcp+"/detalhes?codigo=DEMO-TURNO1",key=key)[2]==production_before
+
     # Executive consolidation uses only existing synthetic ledgers, no writes.
     capture={"kind":"production","sector":"DEMO-PRODUCAO","equipment":"DEMO-M1",
              "result":{"oee_pct":81.25,"units_per_running_hour":57.14},"capture_id":"executive-demo"}
@@ -480,7 +517,7 @@ def verify(base, key):
     assert request(base,executive+"/resumo"+query)[0] == 401
     status,_,data=request(base,executive+"/resumo"+query,key=key)
     result=json.loads(data)
-    assert status == 200 and result["fontes_disponiveis"] == 13
+    assert status == 200 and result["fontes_disponiveis"] == 14
     assert result["somente_leitura"] and not result["execucao_operacional"]
     assert not result["acao_autorizada"] and not result["leitura_atomica_global"]
     modules=result["modulos"]
@@ -495,6 +532,8 @@ def verify(base, key):
     assert modules["engenharia"]["indicadores"]["mapas_aprovados"] == 1
     assert modules["pcp"]["indicadores"]["atendimento_demanda_encerrada_pct"] == 96
     assert modules["lean"]["indicadores"]["kaizens_meta_atingida_pct"] == 100
+    assert modules["logistica"]["indicadores"]["expedicoes_simuladas"] == 1
+    assert modules["logistica"]["indicadores"]["contagens_divergentes"] == 1
     assert modules["industrial"]["indicadores"]["ultimo_oee_pct"] == 81.25
     assert modules["automacao"]["indicadores"]["aprovados"] == 1
     assert result["metas"][1]["status"] == "atingida"
@@ -532,6 +571,7 @@ def main():
             "QUALITYRPA_ENGINEERING_PATH": str(data / "engineering.sqlite"),
             "QUALITYRPA_PRODUCTION_PLAN_PATH": str(data / "production-plan.sqlite"),
             "QUALITYRPA_LEAN_PATH": str(data / "lean.sqlite"),
+            "QUALITYRPA_WAREHOUSE_PATH": str(data / "warehouse.sqlite"),
             "QUALITYRPA_AI_AUDIT_PATH": str(data / "audit.sqlite"),
         })
         base = f"http://127.0.0.1:{port}"
@@ -576,6 +616,7 @@ def main():
     print("SYNTHETIC_ENGINEERING_RUNTIME=PASS")
     print("SYNTHETIC_PCP_RUNTIME=PASS")
     print("SYNTHETIC_LEAN_RUNTIME=PASS")
+    print("SYNTHETIC_WAREHOUSE_RUNTIME=PASS")
     print("DATABASE_SCOPE=DISPOSABLE_SYNTHETIC")
     print("PRODUCTION_PROMOTION=BLOCKED")
 

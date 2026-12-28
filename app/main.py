@@ -1076,9 +1076,9 @@ def same_configured_path(path, other):
 
 
 def reject_special_ledger_collision(path):
-    for variable in ("QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH"):
+    for variable in ("QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH"):
         if same_configured_path(path,os.getenv(variable)):
-            raise HTTPException(503,"Administrative, project, engineering, production and Lean databases must be separate")
+            raise HTTPException(503,"Demonstration ledgers must be separate")
 
 
 def admin_store():
@@ -1087,7 +1087,7 @@ def admin_store():
         raise HTTPException(503,"Administrative processes disabled")
     for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
-                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH"):
+                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Administrative database must be separate")
     return AdminStore(Path(path).resolve())
@@ -1225,7 +1225,7 @@ def project_store():
         raise HTTPException(503,"Improvement projects disabled")
     for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
-                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_ADMIN_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH"):
+                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_ADMIN_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Project database must be separate")
     return ProjectStore(Path(path).resolve())
@@ -1304,7 +1304,7 @@ def engineering_store():
     for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
                      "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH",
-                     "QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH"):
+                     "QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Engineering database must be separate")
     return EngineeringStore(Path(path).resolve())
@@ -1508,6 +1508,90 @@ def lean_indicators(data_referencia: DateText):
 @app.get("/lean",response_class=HTMLResponse,include_in_schema=False)
 def lean_dashboard():
     return HTMLResponse(Path(__file__).with_name("lean.html").read_text(encoding="utf-8"),
+                        headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
+                                 "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
+                                 "Content-Security-Policy":DASHBOARD_CSP})
+
+# IND15: separate synthetic warehouse ledger with read-only upstream context.
+from app.warehouse import (WarehouseStore, WarehouseConflict, WarehouseMissing,
+    Location as WarehouseLocation, Receipt as WarehouseReceipt, Pick as WarehousePick,
+    Transition as WarehouseTransition, CycleCount as WarehouseCount, context as warehouse_context)
+
+
+def warehouse_store():
+    path=os.getenv("QUALITYRPA_WAREHOUSE_PATH")
+    if not path:
+        raise HTTPException(503,"Warehouse disabled")
+    for variable in PRODUCTION_LEDGER_PATHS:
+        if variable!="QUALITYRPA_WAREHOUSE_PATH" and same_configured_path(path,os.getenv(variable)):
+            raise HTTPException(503,"Warehouse database must be separate")
+    return WarehouseStore(Path(path).resolve())
+
+
+def warehouse_operation(operation):
+    try:
+        return inventory_response(**{**operation(),"execucao_operacional":False,"identidades_verificadas":False,
+            "estoque_externo_movimentado":False,"erp_alterado":False,"expedicao_real":False,"contagem_verificada":False})
+    except WarehouseConflict:
+        raise HTTPException(409,"Warehouse capacity, unit, balance, state, date or actor conflict")
+    except WarehouseMissing:
+        raise HTTPException(404,"Warehouse record not registered")
+    except (OSError,sqlite3.Error):
+        raise HTTPException(503,"Warehouse unavailable")
+
+
+@app.post("/api/v3/logistica/enderecos",status_code=201,dependencies=[Depends(require_integration_key)])
+def warehouse_create_location(data: WarehouseLocation):
+    return warehouse_operation(lambda: {"endereco":warehouse_store().location(data)})
+
+
+@app.post("/api/v3/logistica/recebimentos",status_code=201,dependencies=[Depends(require_integration_key)])
+def warehouse_receive(data: WarehouseReceipt):
+    return warehouse_operation(lambda: {"lote":warehouse_store().receive(data)})
+
+
+@app.post("/api/v3/logistica/separacoes",status_code=201,dependencies=[Depends(require_integration_key)])
+def warehouse_pick(data: WarehousePick):
+    return warehouse_operation(lambda: {"separacao":warehouse_store().pick(data)})
+
+
+@app.post("/api/v3/logistica/eventos",status_code=201,dependencies=[Depends(require_integration_key)])
+def warehouse_transition(data: WarehouseTransition):
+    return warehouse_operation(lambda: {"evento":warehouse_store().transition(data)})
+
+
+@app.post("/api/v3/logistica/contagens",status_code=201,dependencies=[Depends(require_integration_key)])
+def warehouse_count(data: WarehouseCount):
+    return warehouse_operation(lambda: {"contagem":warehouse_store().cycle_count(data)})
+
+
+@app.get("/api/v3/logistica/resumo",dependencies=[Depends(require_integration_key)])
+def warehouse_overview():
+    return warehouse_operation(lambda: warehouse_store().overview())
+
+
+@app.get("/api/v3/logistica/rastrear",dependencies=[Depends(require_integration_key)])
+def warehouse_trace(lote: Code):
+    return warehouse_operation(lambda: warehouse_store().trace(lote))
+
+
+@app.get("/api/v3/logistica/indicadores",dependencies=[Depends(require_integration_key)])
+def warehouse_indicators(data_referencia: DateText):
+    try:
+        checked_date(data_referencia)
+    except ValueError:
+        raise HTTPException(422,"Invalid reference date")
+    return warehouse_operation(lambda: warehouse_store().indicators(data_referencia))
+
+
+@app.get("/api/v3/logistica/contexto",dependencies=[Depends(require_integration_key)])
+def warehouse_upstream_context(material: Code,compra: Code | None = None,ordem: Code | None = None):
+    return warehouse_operation(lambda: warehouse_context(material,compra,ordem))
+
+
+@app.get("/logistica",response_class=HTMLResponse,include_in_schema=False)
+def warehouse_dashboard():
+    return HTMLResponse(Path(__file__).with_name("warehouse.html").read_text(encoding="utf-8"),
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})
