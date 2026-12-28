@@ -76,7 +76,8 @@ class LocalSecurityBoundary:
         if mode not in {"legacy_demo", "pilot"}:
             await reject(503, "Invalid access mode")
             return
-        if mode == "legacy_demo" and (scope["path"] == "/seguranca" or scope["path"].startswith("/api/v3/seguranca/")):
+        path = scope.get("path", "")
+        if mode == "legacy_demo" and (path == "/seguranca" or path.startswith("/api/v3/seguranca/")):
             await reject(404, "Not found")
             return
         if mode == "pilot":
@@ -89,7 +90,7 @@ class LocalSecurityBoundary:
                     or any(header(name) for name in (b"forwarded", b"x-forwarded-for", b"x-forwarded-host", b"x-forwarded-proto"))):
                 await reject(403, "Local pilot only")
                 return
-            if scope["path"] not in PILOT_ROUTES:
+            if path not in PILOT_ROUTES:
                 await reject(404, "Not found")
                 return
             if scope.get("query_string"):
