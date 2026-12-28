@@ -26,6 +26,7 @@ from app.warehouse import APP_ID as WAREHOUSE_ID, warehouse_metrics
 
 from app.industrial_costs import APP_ID as COST_ID, cost_metrics
 from app.commercial import APP_ID as CRM_ID, commercial_metrics, TABLES as CRM_TABLES
+from app.risk_management import APP_ID as RISK_ID, risk_metrics, TABLES as RISK_TABLES
 
 # No store constructors: reporting never creates or migrates databases.
 # Each source has an independent read transaction. No cross-ledger atomicity.
@@ -44,6 +45,7 @@ SOURCES = {
     "logistica": ("QUALITYRPA_WAREHOUSE_PATH", WAREHOUSE_ID, {"warehouse_locations","warehouse_lots","warehouse_picks","warehouse_allocations","warehouse_events","warehouse_counts"}),
     "custos": ("QUALITYRPA_COSTS_PATH", COST_ID, {"cost_centers","cost_studies","cost_events"}),
     "crm": ("QUALITYRPA_CRM_PATH", CRM_ID, CRM_TABLES),
+    "riscos": ("QUALITYRPA_RISK_PATH", RISK_ID, RISK_TABLES),
     "industrial": ("QUALITYRPA_HISTORY_PATH", 0, {"history","history_requests"}),
     "automacao": ("QUALITYRPA_AUTOMATION_PATH", 0, {"workflows"}),
 }
@@ -52,7 +54,7 @@ LABELS = {
     "ordens_servico":"Ordens de serviço", "compras":"Compras e suprimentos",
     "qualidade":"Não conformidades", "sgq":"Auditorias e documentos",
     "administrativo":"Processos administrativos", "projetos":"Projetos e melhoria contínua", "engenharia":"Engenharia de processos", "pcp":"Planejamento e controle da produção", "industrial":"Histórico industrial",
-    "crm":"Comercial e atendimento", "automacao":"Automation Center", "custos":"Custos industriais e produtividade", "logistica":"Logística e gestão de armazéns", "lean":"Lean Manufacturing e Kaizen",
+    "riscos":"Riscos e continuidade", "crm":"Comercial e atendimento", "automacao":"Automation Center", "custos":"Custos industriais e produtividade", "logistica":"Logística e gestão de armazéns", "lean":"Lean Manufacturing e Kaizen",
 }
 
 
@@ -160,6 +162,8 @@ def read_metrics(db, source, reference, equipment, clock):
         return cost_metrics(db,reference)
     if source == "crm":
         return commercial_metrics(db,reference)
+    if source == "riscos":
+        return {k:v for k,v in risk_metrics(db,reference).items() if not k.startswith("matriz_")}
     if source == "industrial":
         # History records are client-reported, not verified. Only consider
         # demo-labelled records. No mixed-equipment OEE or raw content leaks.
@@ -267,7 +271,7 @@ def overview(reference,equipment=None,targets=None,environ=None,clock=time.time)
     alerts=[]
     for source,metric in (("estoque","abaixo_minimo"),("pcm","preventivas_atrasadas"),("ordens_servico","atrasadas"),
                           ("compras","aguardando_aprovacao"),("qualidade","atrasadas"),("sgq","planejadas_atrasadas"),
-                          ("administrativo","atrasadas"),("projetos","atrasados"),("projetos","tarefas_atrasadas"),("engenharia","mapas_com_deficit_capacidade"),("pcp","ordens_pcp_atrasadas"),("pcp","ordens_pcp_programadas_apos_prazo"),("lean","lean_atrasados"),("logistica","lotes_vencidos"),("logistica","contagens_divergentes"),("custos","custos_atrasados"),("crm","crm_oportunidades_atrasadas"),("crm","crm_pedidos_atrasados"),("crm","crm_atendimentos_atrasados"),("automacao","expirados")):
+                          ("administrativo","atrasadas"),("projetos","atrasados"),("projetos","tarefas_atrasadas"),("engenharia","mapas_com_deficit_capacidade"),("pcp","ordens_pcp_atrasadas"),("pcp","ordens_pcp_programadas_apos_prazo"),("lean","lean_atrasados"),("logistica","lotes_vencidos"),("logistica","contagens_divergentes"),("custos","custos_atrasados"),("crm","crm_oportunidades_atrasadas"),("crm","crm_pedidos_atrasados"),("crm","crm_atendimentos_atrasados"),("riscos","riscos_criticos"),("riscos","riscos_revisoes_atrasadas"),("riscos","mitigacoes_atrasadas"),("riscos","incidentes_atrasados"),("riscos","continuidade_atrasadas"),("automacao","expirados")):
         value=modules[source]["indicadores"].get(metric)
         if value is not None and value>0:
             alerts.append({"fonte":source,"indicador":metric,"quantidade":value})

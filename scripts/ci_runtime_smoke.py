@@ -36,7 +36,7 @@ def request(base, path, *, key=None, payload=None):
 def verify(base, key):
     status, _, data = request(base, "/health")
     assert status == 200 and json.loads(data)["status"] == "online"
-    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras", "/nao-conformidades", "/auditorias-qualidade", "/processos-administrativos", "/gestao-empresarial", "/projetos-melhoria", "/engenharia-processos", "/pcp", "/lean", "/logistica", "/custos-industriais", "/comercial"):
+    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras", "/nao-conformidades", "/auditorias-qualidade", "/processos-administrativos", "/gestao-empresarial", "/projetos-melhoria", "/engenharia-processos", "/pcp", "/lean", "/logistica", "/custos-industriais", "/comercial", "/riscos"):
         status, headers, _ = request(base, path)
         headers = {k.lower(): v for k, v in headers.items()}
         assert status == 200 and headers.get("cache-control") == "no-store"
@@ -593,6 +593,55 @@ def verify(base, key):
     assert request(base,pcp+"/detalhes?codigo=DEMO-TURNO1",key=key)[2]==production_before
     assert request(base,materials_url,key=key)[2]==pcp_stock_before
 
+    # IND18: residual risk only after reviewed mitigation; declared continuity exercise.
+    risks="/api/v3/riscos"
+    common_risk={"responsavel_demo":"DEMO-RESP","data_abertura":"2026-12-28","prazo":"2026-12-30","confirma_simulacao":True}
+    record={**common_risk,"codigo":"DEMO-R1","categoria":"operacional","processo_demo":"DEMO-PROC",
+            "probabilidade":4,"impacto":5}
+    assert request(base,risks+"/registros",payload=record)[0]==401
+    status,_,data=request(base,risks+"/registros",key=key,payload=record)
+    assert status==201 and json.loads(data)["risco"]["inerente"]["pontuacao"]==20
+    mitigation={**common_risk,"codigo":"DEMO-MIT1","risco":"DEMO-R1","estrategia":"reduzir","controle_demo":"DEMO-CTRL"}
+    assert request(base,risks+"/mitigacoes",key=key,payload=mitigation)[0]==201
+    def risk_event(kind,code,action,state,actor="DEMO-RESP",**extra):
+        return {"tipo":kind,"codigo":code,"operacao_id":uuid4().hex,"acao":action,
+                "estado_esperado":state,"ator_demo":actor,"evidencia_demo":"DEMO-EVID",
+                "data_evento":"2026-12-28","confirma_simulacao":True,**extra}
+    assert request(base,risks+"/eventos",key=key,payload=risk_event("risco","DEMO-R1","iniciar","identificado"))[0]==201
+    e=risk_event("risco","DEMO-R1","submeter","em_tratamento",probabilidade_residual=2,impacto_residual=3)
+    assert request(base,risks+"/eventos",key=key,payload=e)[0]==409
+    for action,state,actor in (("iniciar","planejado","DEMO-RESP"),("submeter","em_simulacao","DEMO-RESP"),("aprovar","em_revisao","DEMO-REV")):
+        assert request(base,risks+"/eventos",key=key,payload=risk_event("mitigacao","DEMO-MIT1",action,state,actor))[0]==201
+    assert request(base,risks+"/eventos",key=key,payload=e)[0]==201
+    status,_,data=request(base,risks+"/indicadores?data_referencia=2026-12-30",key=key)
+    assert status==200 and json.loads(data)["matriz_p4_i5"]==1
+    assert request(base,risks+"/eventos",key=key,payload=risk_event("risco","DEMO-R1","aprovar","em_revisao"))[0]==409
+    e=risk_event("risco","DEMO-R1","aprovar","em_revisao","DEMO-REV")
+    status,_,data=request(base,risks+"/eventos",key=key,payload=e)
+    assert status==201 and request(base,risks+"/eventos",key=key,payload=e)[2]==data
+    assert json.loads(data)["evento"]["residual_revisado"]["pontuacao"]==6
+    incident={**common_risk,"codigo":"DEMO-INC1","risco":"DEMO-R1","categoria":"falha_processo","impacto_declarado":4}
+    assert request(base,risks+"/incidentes",key=key,payload=incident)[0]==201
+    for action,state,actor in (("iniciar","aberto","DEMO-RESP"),("submeter","em_analise","DEMO-RESP"),("aprovar","em_revisao","DEMO-REV")):
+        assert request(base,risks+"/eventos",key=key,payload=risk_event("incidente","DEMO-INC1",action,state,actor))[0]==201
+    plan={**common_risk,"codigo":"DEMO-CONT1","risco":"DEMO-R1","cenario_demo":"DEMO-CEN","procedimento_demo":"DEMO-PROC",
+          "rto_objetivo_min":120,"rpo_objetivo_min":30}
+    assert request(base,risks+"/continuidade",key=key,payload=plan)[0]==201
+    assert request(base,risks+"/eventos",key=key,payload=risk_event("continuidade","DEMO-CONT1","iniciar","planejado"))[0]==201
+    assert request(base,risks+"/eventos",key=key,payload=risk_event("continuidade","DEMO-CONT1","submeter","em_simulacao",rto_exercicio_min=90,rpo_exercicio_min=20))[0]==201
+    status,_,data=request(base,risks+"/eventos",key=key,payload=risk_event("continuidade","DEMO-CONT1","aprovar","em_revisao","DEMO-REV"))
+    result=json.loads(data)
+    assert status==201 and result["evento"]["exercicio_revisado"]["metas_atingidas"]
+    for flag in ("acao_autorizada","risco_real_certificado","controle_verificado","contingencia_acionada","restauracao_real_executada","incidente_real_encerrado"):
+        assert not result[flag]
+    status,_,data=request(base,risks+"/indicadores?data_referencia=2026-12-30",key=key)
+    result=json.loads(data)
+    assert status==200 and result["matriz_p2_i3"]==1 and result["continuidade_metas_pct"]==100
+    status,_,data=request(base,risks+"/contexto?tipo=producao&codigo=DEMO-OP1",key=key)
+    assert status==200 and json.loads(data)["referencia"]["dados"]["conformes_declarados"]==96
+    assert request(base,pcp+"/detalhes?codigo=DEMO-TURNO1",key=key)[2]==production_before
+    assert request(base,materials_url,key=key)[2]==pcp_stock_before
+
     # Executive consolidation uses only existing synthetic ledgers, no writes.
     capture={"kind":"production","sector":"DEMO-PRODUCAO","equipment":"DEMO-M1",
              "result":{"oee_pct":81.25,"units_per_running_hour":57.14},"capture_id":"executive-demo"}
@@ -602,7 +651,7 @@ def verify(base, key):
     assert request(base,executive+"/resumo"+query)[0] == 401
     status,_,data=request(base,executive+"/resumo"+query,key=key)
     result=json.loads(data)
-    assert status == 200 and result["fontes_disponiveis"] == 16
+    assert status == 200 and result["fontes_disponiveis"] == 17
     assert result["somente_leitura"] and not result["execucao_operacional"]
     assert not result["acao_autorizada"] and not result["leitura_atomica_global"]
     modules=result["modulos"]
@@ -622,6 +671,8 @@ def verify(base, key):
     assert modules["custos"]["indicadores"]["roi_revisados_positivos_pct"] == 100
     assert modules["crm"]["indicadores"]["crm_sla_pct"] == 100
     assert modules["crm"]["indicadores"]["crm_pedidos_aprovados"] == 1
+    assert modules["riscos"]["indicadores"]["riscos_moderados"] == 1
+    assert modules["riscos"]["indicadores"]["continuidade_metas_pct"] == 100
     assert modules["industrial"]["indicadores"]["ultimo_oee_pct"] == 81.25
     assert modules["automacao"]["indicadores"]["aprovados"] == 1
     assert result["metas"][1]["status"] == "atingida"
@@ -662,6 +713,7 @@ def main():
             "QUALITYRPA_WAREHOUSE_PATH": str(data / "warehouse.sqlite"),
             "QUALITYRPA_COSTS_PATH": str(data / "costs.sqlite"),
             "QUALITYRPA_CRM_PATH": str(data / "crm.sqlite"),
+            "QUALITYRPA_RISK_PATH": str(data / "risks.sqlite"),
             "QUALITYRPA_AI_AUDIT_PATH": str(data / "audit.sqlite"),
         })
         base = f"http://127.0.0.1:{port}"
@@ -709,6 +761,7 @@ def main():
     print("SYNTHETIC_WAREHOUSE_RUNTIME=PASS")
     print("SYNTHETIC_COSTS_RUNTIME=PASS")
     print("SYNTHETIC_CRM_RUNTIME=PASS")
+    print("SYNTHETIC_RISK_RUNTIME=PASS")
     print("DATABASE_SCOPE=DISPOSABLE_SYNTHETIC")
     print("PRODUCTION_PROMOTION=BLOCKED")
 

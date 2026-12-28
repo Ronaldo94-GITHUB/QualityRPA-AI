@@ -1076,7 +1076,7 @@ def same_configured_path(path, other):
 
 
 def reject_special_ledger_collision(path):
-    for variable in ("QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH","QUALITYRPA_CRM_PATH"):
+    for variable in ("QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH","QUALITYRPA_CRM_PATH","QUALITYRPA_RISK_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Demonstration ledgers must be separate")
 
@@ -1087,7 +1087,7 @@ def admin_store():
         raise HTTPException(503,"Administrative processes disabled")
     for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
-                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH","QUALITYRPA_CRM_PATH"):
+                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH","QUALITYRPA_CRM_PATH","QUALITYRPA_RISK_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Administrative database must be separate")
     return AdminStore(Path(path).resolve())
@@ -1225,7 +1225,7 @@ def project_store():
         raise HTTPException(503,"Improvement projects disabled")
     for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
-                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_ADMIN_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH","QUALITYRPA_CRM_PATH"):
+                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_ADMIN_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH","QUALITYRPA_CRM_PATH","QUALITYRPA_RISK_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Project database must be separate")
     return ProjectStore(Path(path).resolve())
@@ -1304,7 +1304,7 @@ def engineering_store():
     for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
                      "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH",
-                     "QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH","QUALITYRPA_CRM_PATH"):
+                     "QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH","QUALITYRPA_CRM_PATH","QUALITYRPA_RISK_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Engineering database must be separate")
     return EngineeringStore(Path(path).resolve())
@@ -1752,6 +1752,93 @@ def crm_upstream(ordem: Code | None=None,separacao: Code | None=None):
 @app.get("/comercial",response_class=HTMLResponse,include_in_schema=False)
 def crm_dashboard():
     return HTMLResponse(Path(__file__).with_name("commercial.html").read_text(encoding="utf-8"),
+                        headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
+                                 "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
+                                 "Content-Security-Policy":DASHBOARD_CSP})
+
+
+# IND18: scenario-based governance; no emergency, industrial or IT actions.
+from typing import Literal
+from app.risk_management import (RiskStore, RiskConflict, RiskMissing, Risk as RiskCreate,
+    Mitigation as RiskMitigation, Incident as RiskIncident, Continuity as RiskContinuity,
+    Event as RiskEvent, Kind as RiskKind, context as risk_context)
+
+
+def risk_store():
+    path=os.getenv("QUALITYRPA_RISK_PATH")
+    if not path:
+        raise HTTPException(503,"Risk ledger disabled")
+    for variable in PRODUCTION_LEDGER_PATHS:
+        if variable!="QUALITYRPA_RISK_PATH" and same_configured_path(path,os.getenv(variable)):
+            raise HTTPException(503,"Risk database must be separate")
+    return RiskStore(Path(path).resolve())
+
+
+def risk_operation(operation):
+    try:
+        return inventory_response(**{**operation(),"execucao_operacional":False,"identidades_verificadas":False,
+            "controle_verificado":False,"risco_real_certificado":False,"contingencia_acionada":False,
+            "incidente_real_encerrado":False,"restauracao_real_executada":False,"seguranca_operacional_autorizada":False})
+    except RiskConflict:
+        raise HTTPException(409,"Risk record, date, state or declared actor conflict")
+    except RiskMissing:
+        raise HTTPException(404,"Risk record not registered")
+    except (OSError,sqlite3.Error,ValueError,KeyError,TypeError):
+        raise HTTPException(503,"Risk ledger unavailable")
+
+
+@app.post("/api/v3/riscos/registros",status_code=201,dependencies=[Depends(require_integration_key)])
+def risk_create(data: RiskCreate):
+    return risk_operation(lambda: {"risco":risk_store().create(data)})
+
+
+@app.post("/api/v3/riscos/mitigacoes",status_code=201,dependencies=[Depends(require_integration_key)])
+def risk_mitigation(data: RiskMitigation):
+    return risk_operation(lambda: {"mitigacao":risk_store().create(data)})
+
+
+@app.post("/api/v3/riscos/incidentes",status_code=201,dependencies=[Depends(require_integration_key)])
+def risk_incident(data: RiskIncident):
+    return risk_operation(lambda: {"incidente":risk_store().create(data)})
+
+
+@app.post("/api/v3/riscos/continuidade",status_code=201,dependencies=[Depends(require_integration_key)])
+def risk_continuity(data: RiskContinuity):
+    return risk_operation(lambda: {"continuidade":risk_store().create(data)})
+
+
+@app.post("/api/v3/riscos/eventos",status_code=201,dependencies=[Depends(require_integration_key)])
+def risk_event(data: RiskEvent):
+    return risk_operation(lambda: {"evento":risk_store().event(data)})
+
+
+@app.get("/api/v3/riscos/resumo",dependencies=[Depends(require_integration_key)])
+def risk_overview():
+    return risk_operation(lambda: risk_store().overview())
+
+
+@app.get("/api/v3/riscos/detalhes",dependencies=[Depends(require_integration_key)])
+def risk_detail(tipo: RiskKind,codigo: Code):
+    return risk_operation(lambda: risk_store().detail(tipo,codigo))
+
+
+@app.get("/api/v3/riscos/indicadores",dependencies=[Depends(require_integration_key)])
+def risk_indicators(data_referencia: DateText):
+    try:
+        checked_date(data_referencia)
+    except ValueError:
+        raise HTTPException(422,"Invalid reference date")
+    return risk_operation(lambda: risk_store().indicators(data_referencia))
+
+
+@app.get("/api/v3/riscos/contexto",dependencies=[Depends(require_integration_key)])
+def risk_upstream(tipo: Literal["producao","manutencao","qualidade"],codigo: Code):
+    return risk_operation(lambda: risk_context(tipo,codigo))
+
+
+@app.get("/riscos",response_class=HTMLResponse,include_in_schema=False)
+def risk_dashboard():
+    return HTMLResponse(Path(__file__).with_name("risk_management.html").read_text(encoding="utf-8"),
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})
