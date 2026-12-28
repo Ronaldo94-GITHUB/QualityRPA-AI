@@ -176,7 +176,7 @@ def history_store():
     path = os.environ.get("QUALITYRPA_HISTORY_PATH")
     if not path:
         raise HTTPException(503, "History disabled")
-    reject_admin_collision(path)
+    reject_special_ledger_collision(path)
     try:
         return HistoryStore(Path(path))
     except sqlite3.Error:
@@ -355,7 +355,7 @@ ai_limiter = RequestLimiter()
 def record_ai_event(event):
     path = os.getenv("QUALITYRPA_AI_AUDIT_PATH")
     if path:
-        reject_admin_collision(path)
+        reject_special_ledger_collision(path)
         try:
             AuditStore(path).record(event)
         except sqlite3.Error:
@@ -366,7 +366,7 @@ def ai_audit_counts():
     path = os.getenv("QUALITYRPA_AI_AUDIT_PATH")
     if not path:
         raise HTTPException(status_code=503, detail="Audit not configured")
-    reject_admin_collision(path)
+    reject_special_ledger_collision(path)
     try:
         counts = AuditStore(path).counts()
     except sqlite3.Error:
@@ -453,7 +453,7 @@ def automation_store():
     path=os.getenv("QUALITYRPA_AUTOMATION_PATH")
     if not path:
         raise HTTPException(status_code=503,detail="Automation not configured")
-    reject_admin_collision(path)
+    reject_special_ledger_collision(path)
     return WorkflowStore(path)
 
 @app.post("/api/v2/automacao/processos", dependencies=[Depends(require_integration_key)], status_code=201)
@@ -572,7 +572,7 @@ def inventory_store():
         other = os.getenv(variable)
         if other and resolved == Path(other).resolve():
             raise HTTPException(503, "Inventory path must be separate")
-    reject_admin_collision(resolved)
+    reject_special_ledger_collision(resolved)
     return InventoryStore(resolved)
 
 def inventory_response(**values):
@@ -660,7 +660,7 @@ def asset_store():
         other = os.getenv(variable)
         if other and resolved == Path(other).resolve():
             raise HTTPException(503, "Asset path must be separate")
-    reject_admin_collision(resolved)
+    reject_special_ledger_collision(resolved)
     return AssetStore(resolved)
 
 def asset_operation(operation, *args, **kwargs):
@@ -728,7 +728,7 @@ def work_order_store():
         other = os.getenv(variable)
         if other and resolved == Path(other).resolve():
             raise HTTPException(503, "Work order path must be separate")
-    reject_admin_collision(resolved)
+    reject_special_ledger_collision(resolved)
     return WorkOrderStore(resolved)
 
 def work_order_operation(operation):
@@ -788,7 +788,7 @@ def purchasing_store():
         other = os.getenv(variable)
         if other and resolved == Path(other).resolve():
             raise HTTPException(503, "Purchasing path must be separate")
-    reject_admin_collision(resolved)
+    reject_special_ledger_collision(resolved)
     return PurchaseStore(resolved)
 
 
@@ -878,7 +878,7 @@ def nc_store():
         other = os.getenv(variable)
         if other and resolved == Path(other).resolve():
             raise HTTPException(503, "SGQ path must be separate")
-    reject_admin_collision(resolved)
+    reject_special_ledger_collision(resolved)
     return NCStore(resolved)
 
 
@@ -976,7 +976,7 @@ def quality_audit_store():
         other=os.getenv(variable)
         if other and resolved==Path(other).resolve():
             raise HTTPException(503,"SGQ audit path must be separate")
-    reject_admin_collision(resolved)
+    reject_special_ledger_collision(resolved)
     return QualityAuditStore(resolved)
 
 
@@ -1075,9 +1075,10 @@ def same_configured_path(path, other):
     return first == second or (first.exists() and second.exists() and first.samefile(second))
 
 
-def reject_admin_collision(path):
-    if same_configured_path(path, os.getenv("QUALITYRPA_ADMIN_PATH")):
-        raise HTTPException(503,"Administrative database must be separate")
+def reject_special_ledger_collision(path):
+    for variable in ("QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH"):
+        if same_configured_path(path,os.getenv(variable)):
+            raise HTTPException(503,"Administrative and project databases must be separate")
 
 
 def admin_store():
@@ -1086,7 +1087,7 @@ def admin_store():
         raise HTTPException(503,"Administrative processes disabled")
     for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
-                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH"):
+                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_PROJECTS_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Administrative database must be separate")
     return AdminStore(Path(path).resolve())
@@ -1161,7 +1162,7 @@ def admin_automation_preview(codigo: Code, workflow_id: AdminOperationID):
         path = os.getenv("QUALITYRPA_AUTOMATION_PATH")
         if not path:
             raise HTTPException(503,"Automation not configured")
-        reject_admin_collision(path)
+        reject_special_ledger_collision(path)
         return {"solicitacao":record["codigo"],"referencia":automation_reference(path,workflow_id),
                 "associacao_verificada":False}
     return admin_operation(read)
@@ -1207,6 +1208,84 @@ def executive_report_download(data_referencia: DateText, equipamento: Code | Non
 @app.get("/gestao-empresarial",response_class=HTMLResponse,include_in_schema=False)
 def executive_dashboard():
     return HTMLResponse(Path(__file__).with_name("executive.html").read_text(encoding="utf-8"),
+                        headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
+                                 "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
+                                 "Content-Security-Policy":DASHBOARD_CSP})
+
+# IND11: isolated demonstration project ledger, methodology and 5W2H.
+from app.projects import (
+    ProjectStore, ProjectConflict, ProjectMissing, Project as ImprovementProject,
+    ActionPlan as ImprovementAction, Change as ImprovementChange, ProjectState,
+)
+
+
+def project_store():
+    path=os.getenv("QUALITYRPA_PROJECTS_PATH")
+    if not path:
+        raise HTTPException(503,"Improvement projects disabled")
+    for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
+                     "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
+                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_ADMIN_PATH"):
+        if same_configured_path(path,os.getenv(variable)):
+            raise HTTPException(503,"Project database must be separate")
+    return ProjectStore(Path(path).resolve())
+
+
+def project_operation(operation):
+    try:
+        return inventory_response(**{**operation(),"execucao_operacional":False,"identidades_verificadas":False,
+            "ganho_financeiro_real":False,"medicao_verificada":False,"automacao_disparada":False})
+    except ProjectConflict:
+        raise HTTPException(409,"Project, task, phase or declared actor conflict")
+    except ProjectMissing:
+        raise HTTPException(404,"Project not registered")
+    except (OSError,sqlite3.Error):
+        raise HTTPException(503,"Project service unavailable")
+
+
+@app.post("/api/v3/projetos",status_code=201,dependencies=[Depends(require_integration_key)])
+def project_create(data: ImprovementProject):
+    return project_operation(lambda: {"projeto":project_store().create_project(data)})
+
+
+@app.get("/api/v3/projetos",dependencies=[Depends(require_integration_key)])
+def project_list(status: ProjectState | None = None):
+    return project_operation(lambda: {"projetos":project_store().list_projects(status)})
+
+
+@app.post("/api/v3/projetos/tarefas",status_code=201,dependencies=[Depends(require_integration_key)])
+def project_task(data: ImprovementAction):
+    return project_operation(lambda: {"tarefa":project_store().create_task(data)})
+
+
+@app.get("/api/v3/projetos/detalhes",dependencies=[Depends(require_integration_key)])
+def project_details(codigo: Code):
+    return project_operation(lambda: project_store().details(codigo))
+
+
+@app.post("/api/v3/projetos/transicoes",status_code=201,dependencies=[Depends(require_integration_key)])
+def project_transition(data: ImprovementChange):
+    return project_operation(lambda: {"evento":project_store().change(data)})
+
+
+@app.get("/api/v3/projetos/historico",dependencies=[Depends(require_integration_key)])
+def project_history(codigo: Code,before: int | None = Query(None,ge=1,le=9223372036854775807),
+                    limit: int = Query(100,ge=1,le=100)):
+    return project_operation(lambda: project_store().history(codigo,before,limit))
+
+
+@app.get("/api/v3/projetos/indicadores",dependencies=[Depends(require_integration_key)])
+def project_indicators(data_referencia: DateText):
+    try:
+        checked_date(data_referencia)
+    except ValueError:
+        raise HTTPException(422,"Invalid reference date")
+    return project_operation(lambda: project_store().indicators(data_referencia))
+
+
+@app.get("/projetos-melhoria",response_class=HTMLResponse,include_in_schema=False)
+def project_dashboard():
+    return HTMLResponse(Path(__file__).with_name("projects.html").read_text(encoding="utf-8"),
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})

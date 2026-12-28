@@ -16,6 +16,7 @@ from app.purchasing import APP_ID as PURCHASE_ID
 from app.nonconformities import APP_ID as NC_ID
 from app.quality_audits import APP_ID as SGQ_ID
 from app.admin_processes import APP_ID as ADMIN_ID
+from app.projects import APP_ID as PROJECT_ID, project_metrics
 
 # No store constructors: reporting never creates or migrates databases.
 # Each source has an independent read transaction. No cross-ledger atomicity.
@@ -27,6 +28,7 @@ SOURCES = {
     "qualidade": ("QUALITYRPA_NC_PATH", NC_ID, {"nc_records","nc_investigations","nc_actions","nc_events"}),
     "sgq": ("QUALITYRPA_SGQ_AUDIT_PATH", SGQ_ID, {"document_revisions","quality_audits","sgq_events"}),
     "administrativo": ("QUALITYRPA_ADMIN_PATH", ADMIN_ID, {"admin_processes","admin_requests","admin_events"}),
+    "projetos": ("QUALITYRPA_PROJECTS_PATH", PROJECT_ID, {"improvement_projects","improvement_tasks","improvement_events"}),
     "industrial": ("QUALITYRPA_HISTORY_PATH", 0, {"history","history_requests"}),
     "automacao": ("QUALITYRPA_AUTOMATION_PATH", 0, {"workflows"}),
 }
@@ -34,7 +36,7 @@ LABELS = {
     "estoque":"Estoque e almoxarifado", "pcm":"Ativos e manutenção preventiva",
     "ordens_servico":"Ordens de serviço", "compras":"Compras e suprimentos",
     "qualidade":"Não conformidades", "sgq":"Auditorias e documentos",
-    "administrativo":"Processos administrativos", "industrial":"Histórico industrial",
+    "administrativo":"Processos administrativos", "projetos":"Projetos e melhoria contínua", "industrial":"Histórico industrial",
     "automacao":"Automation Center",
 }
 
@@ -129,6 +131,8 @@ def read_metrics(db, source, reference, equipment, clock):
                 "atrasadas":overdue,"concluidas":statuses["concluida"],
                 "tarefas_concluidas":completed_tasks,"tarefas_total":total_tasks,
                 "sla_pct":pct(on_time,statuses["concluida"])}
+    if source == "projetos":
+        return project_metrics(db,reference)
     if source == "industrial":
         # History records are client-reported, not verified. Only consider
         # demo-labelled records. No mixed-equipment OEE or raw content leaks.
@@ -236,7 +240,7 @@ def overview(reference,equipment=None,targets=None,environ=None,clock=time.time)
     alerts=[]
     for source,metric in (("estoque","abaixo_minimo"),("pcm","preventivas_atrasadas"),("ordens_servico","atrasadas"),
                           ("compras","aguardando_aprovacao"),("qualidade","atrasadas"),("sgq","planejadas_atrasadas"),
-                          ("administrativo","atrasadas"),("automacao","expirados")):
+                          ("administrativo","atrasadas"),("projetos","atrasados"),("projetos","tarefas_atrasadas"),("automacao","expirados")):
         value=modules[source]["indicadores"].get(metric)
         if value is not None and value>0:
             alerts.append({"fonte":source,"indicador":metric,"quantidade":value})

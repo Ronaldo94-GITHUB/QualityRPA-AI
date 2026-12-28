@@ -36,7 +36,7 @@ def request(base, path, *, key=None, payload=None):
 def verify(base, key):
     status, _, data = request(base, "/health")
     assert status == 200 and json.loads(data)["status"] == "online"
-    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras", "/nao-conformidades", "/auditorias-qualidade", "/processos-administrativos", "/gestao-empresarial"):
+    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras", "/nao-conformidades", "/auditorias-qualidade", "/processos-administrativos", "/gestao-empresarial", "/projetos-melhoria"):
         status, headers, _ = request(base, path)
         headers = {k.lower(): v for k, v in headers.items()}
         assert status == 200 and headers.get("cache-control") == "no-store"
@@ -338,6 +338,45 @@ def verify(base, key):
     assert not json.loads(data)["associacao_verificada"]
     assert request(base,url+"/"+process["id"],key=key)[0] == 200
 
+
+    # Synthetic PDCA project with 5W2H tasks and explicit final review.
+    projects="/api/v3/projetos"
+    project={"codigo":"DEMO-PROJ-1","setor":"DEMO-QUALIDADE","responsavel_demo":"DEMO-GESTOR",
+             "objetivo_demo":"DEMO-OBJ","prioridade":"normal","metodo":"pdca","data_inicio":"2026-12-27",
+             "prazo":"2027-01-10","indicador":"tempo_minutos","baseline":100,"meta":80,
+             "confirma_simulacao":True}
+    assert request(base,projects,payload=project)[0] == 401
+    assert request(base,projects,key=key,payload=project)[0] == 201
+    phases=("planejar","executar","verificar","agir")
+    for i,phase in enumerate(phases,1):
+        task={"projeto":"DEMO-PROJ-1","codigo":f"DEMO-T{i}","fase":phase,
+              "o_que_demo":"DEMO-OQUE","por_que_demo":"DEMO-PORQUE","onde_demo":"DEMO-ONDE",
+              "responsavel_demo":"DEMO-RESP","como_demo":"DEMO-COMO","prazo":"2027-01-05",
+              "custo_estimado_centavos":100,"confirma_simulacao":True}
+        assert request(base,projects+"/tarefas",key=key,payload=task)[0] == 201
+    def project_event(action,state,phase,actor="DEMO-GESTOR",**extra):
+        return {"operacao_id":uuid4().hex,"projeto":"DEMO-PROJ-1","acao":action,
+                "estado_esperado":state,"fase_esperada":phase,"ator_demo":actor,"evidencia_demo":"DEMO-EVID",
+                "data_evento":"2026-12-28","confirma_simulacao":True,**extra}
+    first=project_event("iniciar_projeto","planejado","planejar")
+    status,_,data=request(base,projects+"/transicoes",key=key,payload=first)
+    assert status == 201 and request(base,projects+"/transicoes",key=key,payload=first)[2] == data
+    assert request(base,projects+"/transicoes",key=key,payload=project_event("avancar_fase","em_execucao","planejar"))[0] == 409
+    for i,phase in enumerate(phases,1):
+        for action,expected in (("iniciar_tarefa","a_fazer"),("concluir_tarefa","em_andamento")):
+            change=project_event(action,"em_execucao",phase,"DEMO-RESP",tarefa=f"DEMO-T{i}",estado_tarefa_esperado=expected)
+            assert request(base,projects+"/transicoes",key=key,payload=change)[0] == 201
+        if i<4:
+            assert request(base,projects+"/transicoes",key=key,payload=project_event("avancar_fase","em_execucao",phase))[0] == 201
+    assert request(base,projects+"/transicoes",key=key,payload=project_event("enviar_revisao","em_execucao","agir",medicao=75))[0] == 201
+    assert request(base,projects+"/transicoes",key=key,payload=project_event("aprovar","em_revisao","agir","DEMO-RESP"))[0] == 409
+    status,_,data=request(base,projects+"/transicoes",key=key,payload=project_event("aprovar","em_revisao","agir","DEMO-REVISOR"))
+    result=json.loads(data)
+    assert status==201 and result["evento"]["estado_novo"]=="concluido"
+    assert not result["ganho_financeiro_real"] and not result["execucao_operacional"]
+    status,_,data=request(base,projects+"/detalhes?codigo=DEMO-PROJ-1",key=key)
+    assert status==200 and json.loads(data)["projeto"]["resultado"]["ganho_direcional"]==25
+
     # Executive consolidation uses only existing synthetic ledgers, no writes.
     capture={"kind":"production","sector":"DEMO-PRODUCAO","equipment":"DEMO-M1",
              "result":{"oee_pct":81.25,"units_per_running_hour":57.14},"capture_id":"executive-demo"}
@@ -347,7 +386,7 @@ def verify(base, key):
     assert request(base,executive+"/resumo"+query)[0] == 401
     status,_,data=request(base,executive+"/resumo"+query,key=key)
     result=json.loads(data)
-    assert status == 200 and result["fontes_disponiveis"] == 9
+    assert status == 200 and result["fontes_disponiveis"] == 10
     assert result["somente_leitura"] and not result["execucao_operacional"]
     assert not result["acao_autorizada"] and not result["leitura_atomica_global"]
     modules=result["modulos"]
@@ -358,6 +397,7 @@ def verify(base, key):
     assert modules["qualidade"]["indicadores"]["registros"] >= 1
     assert modules["sgq"]["indicadores"]["encerradas"] == 1
     assert modules["administrativo"]["indicadores"]["sla_pct"] == 100
+    assert modules["projetos"]["indicadores"]["metas_atingidas_pct"] == 100
     assert modules["industrial"]["indicadores"]["ultimo_oee_pct"] == 81.25
     assert modules["automacao"]["indicadores"]["aprovados"] == 1
     assert result["metas"][1]["status"] == "atingida"
@@ -391,6 +431,7 @@ def main():
             "QUALITYRPA_NC_PATH": str(data / "nc.sqlite"),
             "QUALITYRPA_SGQ_AUDIT_PATH": str(data / "sgq-audit.sqlite"),
             "QUALITYRPA_ADMIN_PATH": str(data / "admin.sqlite"),
+            "QUALITYRPA_PROJECTS_PATH": str(data / "projects.sqlite"),
             "QUALITYRPA_AI_AUDIT_PATH": str(data / "audit.sqlite"),
         })
         base = f"http://127.0.0.1:{port}"
@@ -431,6 +472,7 @@ def main():
     print("SYNTHETIC_SGQ_AUDIT_RUNTIME=PASS")
     print("SYNTHETIC_ADMIN_RUNTIME=PASS")
     print("SYNTHETIC_EXECUTIVE_RUNTIME=PASS")
+    print("SYNTHETIC_PROJECTS_RUNTIME=PASS")
     print("DATABASE_SCOPE=DISPOSABLE_SYNTHETIC")
     print("PRODUCTION_PROMOTION=BLOCKED")
 
