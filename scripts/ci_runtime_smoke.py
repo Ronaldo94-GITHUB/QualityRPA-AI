@@ -36,7 +36,7 @@ def request(base, path, *, key=None, payload=None):
 def verify(base, key):
     status, _, data = request(base, "/health")
     assert status == 200 and json.loads(data)["status"] == "online"
-    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras", "/nao-conformidades", "/auditorias-qualidade", "/processos-administrativos", "/gestao-empresarial", "/projetos-melhoria", "/engenharia-processos"):
+    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras", "/nao-conformidades", "/auditorias-qualidade", "/processos-administrativos", "/gestao-empresarial", "/projetos-melhoria", "/engenharia-processos", "/pcp"):
         status, headers, _ = request(base, path)
         headers = {k.lower(): v for k, v in headers.items()}
         assert status == 200 and headers.get("cache-control") == "no-store"
@@ -410,6 +410,41 @@ def verify(base, key):
     status,_,data=request(base,engineering+"/detalhes?codigo=DEMO-MAPA&revisao=1",key=key)
     assert status==200 and json.loads(data)["mapa"]["analise"]==comparison
 
+    # IND13: finite shift capacity, synthetic order lifecycle and read-only source checks.
+    pcp="/api/v3/pcp"
+    shift={"codigo":"DEMO-TURNO1","equipamento":"DEMO-M1","data":"2026-12-28",
+           "inicio_minuto":480,"fim_minuto":960,"paradas_minutos":60,"confirma_simulacao":True}
+    assert request(base,pcp+"/turnos",payload=shift)[0]==401
+    status,_,data=request(base,pcp+"/turnos",key=key,payload=shift)
+    assert status==201 and json.loads(data)["turno"]["capacidade_seg"]==25200
+    assert request(base,pcp+"/turnos",key=key,payload={**shift,"codigo":"DEMO-TURNO2"})[0]==409
+    order={"codigo":"DEMO-OP1","turno":"DEMO-TURNO1","produto":"DEMO-PROD",
+           "responsavel_demo":"DEMO-OPERADOR","prioridade":"normal","prazo":"2026-12-28",
+           "demanda":100,"ciclo_seg":180,"setup_seg":600,
+           "materiais":[{"codigo":"DEMO-SMOKE","unidade":"UN","quantidade_por_unidade":1}],"confirma_simulacao":True}
+    assert request(base,pcp+"/ordens",key=key,payload=order)[0]==201
+    assert request(base,pcp+"/ordens",key=key,payload={**order,"codigo":"DEMO-OP2"})[0]==409
+    pcp_stock_before=request(base,materials_url,key=key)[2]
+    status,_,data=request(base,pcp+"/prontidao?codigo=DEMO-TURNO1",key=key)
+    result=json.loads(data)
+    assert status==200 and result["materiais"]["status"]=="disponivel"
+    assert result["materiais"]["dados"][0]["situacao"]=="deficit"
+    assert result["manutencao"]["dados"]["equipamento_cadastrado"]
+    assert not result["estoque_movimentado"] and not result["maquina_liberada"]
+    def order_event(action,state,actor,**extra):
+        return {"operacao_id":uuid4().hex,"codigo":"DEMO-OP1","estado_esperado":state,
+                "acao":action,"ator_demo":actor,"evidencia_demo":"DEMO-EVID","confirma_simulacao":True,**extra}
+    assert request(base,pcp+"/eventos",key=key,payload=order_event("aprovar","planejada","DEMO-OPERADOR"))[0]==409
+    approval=order_event("aprovar","planejada","DEMO-REV")
+    status,_,data=request(base,pcp+"/eventos",key=key,payload=approval)
+    assert status==201 and request(base,pcp+"/eventos",key=key,payload=approval)[2]==data
+    assert request(base,pcp+"/eventos",key=key,payload=order_event("iniciar","aprovada_simulacao","DEMO-OPERADOR"))[0]==201
+    status,_,data=request(base,pcp+"/eventos",key=key,payload=order_event("concluir","em_simulacao","DEMO-OPERADOR",total_declarado=98,conformes_declarados=96))
+    assert status==201 and json.loads(data)["evento"]["resultado"]["refugo"]==2
+    assert request(base,materials_url,key=key)[2]==pcp_stock_before
+    status,_,data=request(base,pcp+"/detalhes?codigo=DEMO-TURNO1",key=key)
+    assert status==200 and json.loads(data)["resumo"]["saldo_capacidade_seg"]==6600
+
     # Executive consolidation uses only existing synthetic ledgers, no writes.
     capture={"kind":"production","sector":"DEMO-PRODUCAO","equipment":"DEMO-M1",
              "result":{"oee_pct":81.25,"units_per_running_hour":57.14},"capture_id":"executive-demo"}
@@ -419,7 +454,7 @@ def verify(base, key):
     assert request(base,executive+"/resumo"+query)[0] == 401
     status,_,data=request(base,executive+"/resumo"+query,key=key)
     result=json.loads(data)
-    assert status == 200 and result["fontes_disponiveis"] == 11
+    assert status == 200 and result["fontes_disponiveis"] == 12
     assert result["somente_leitura"] and not result["execucao_operacional"]
     assert not result["acao_autorizada"] and not result["leitura_atomica_global"]
     modules=result["modulos"]
@@ -432,6 +467,7 @@ def verify(base, key):
     assert modules["administrativo"]["indicadores"]["sla_pct"] == 100
     assert modules["projetos"]["indicadores"]["metas_atingidas_pct"] == 100
     assert modules["engenharia"]["indicadores"]["mapas_aprovados"] == 1
+    assert modules["pcp"]["indicadores"]["atendimento_demanda_encerrada_pct"] == 96
     assert modules["industrial"]["indicadores"]["ultimo_oee_pct"] == 81.25
     assert modules["automacao"]["indicadores"]["aprovados"] == 1
     assert result["metas"][1]["status"] == "atingida"
@@ -467,6 +503,7 @@ def main():
             "QUALITYRPA_ADMIN_PATH": str(data / "admin.sqlite"),
             "QUALITYRPA_PROJECTS_PATH": str(data / "projects.sqlite"),
             "QUALITYRPA_ENGINEERING_PATH": str(data / "engineering.sqlite"),
+            "QUALITYRPA_PRODUCTION_PLAN_PATH": str(data / "production-plan.sqlite"),
             "QUALITYRPA_AI_AUDIT_PATH": str(data / "audit.sqlite"),
         })
         base = f"http://127.0.0.1:{port}"
@@ -509,6 +546,7 @@ def main():
     print("SYNTHETIC_EXECUTIVE_RUNTIME=PASS")
     print("SYNTHETIC_PROJECTS_RUNTIME=PASS")
     print("SYNTHETIC_ENGINEERING_RUNTIME=PASS")
+    print("SYNTHETIC_PCP_RUNTIME=PASS")
     print("DATABASE_SCOPE=DISPOSABLE_SYNTHETIC")
     print("PRODUCTION_PROMOTION=BLOCKED")
 

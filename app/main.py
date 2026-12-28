@@ -1076,9 +1076,9 @@ def same_configured_path(path, other):
 
 
 def reject_special_ledger_collision(path):
-    for variable in ("QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH"):
+    for variable in ("QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH"):
         if same_configured_path(path,os.getenv(variable)):
-            raise HTTPException(503,"Administrative, project and engineering databases must be separate")
+            raise HTTPException(503,"Administrative, project, engineering and production databases must be separate")
 
 
 def admin_store():
@@ -1087,7 +1087,7 @@ def admin_store():
         raise HTTPException(503,"Administrative processes disabled")
     for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
-                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH"):
+                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Administrative database must be separate")
     return AdminStore(Path(path).resolve())
@@ -1225,7 +1225,7 @@ def project_store():
         raise HTTPException(503,"Improvement projects disabled")
     for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
-                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_ADMIN_PATH","QUALITYRPA_ENGINEERING_PATH"):
+                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_ADMIN_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Project database must be separate")
     return ProjectStore(Path(path).resolve())
@@ -1304,7 +1304,7 @@ def engineering_store():
     for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
                      "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH",
-                     "QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH"):
+                     "QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Engineering database must be separate")
     return EngineeringStore(Path(path).resolve())
@@ -1361,6 +1361,91 @@ def engineering_indicators():
 @app.get("/engenharia-processos",response_class=HTMLResponse,include_in_schema=False)
 def engineering_dashboard():
     return HTMLResponse(Path(__file__).with_name("process_engineering.html").read_text(encoding="utf-8"),
+                        headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
+                                 "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
+                                 "Content-Security-Policy":DASHBOARD_CSP})
+
+# IND13: finite-capacity synthetic production planning, never machine control.
+from app.production_planning import (
+    ProductionStore, PlanningConflict, PlanningMissing, Shift as ProductionShift,
+    Order as ProductionOrder, Event as ProductionEvent, LEDGER_PATHS as PRODUCTION_LEDGER_PATHS,
+    readiness as production_readiness,
+)
+
+
+def production_store():
+    path=os.getenv("QUALITYRPA_PRODUCTION_PLAN_PATH")
+    if not path:
+        raise HTTPException(503,"Production planning disabled")
+    for variable in PRODUCTION_LEDGER_PATHS:
+        if variable!="QUALITYRPA_PRODUCTION_PLAN_PATH" and same_configured_path(path,os.getenv(variable)):
+            raise HTTPException(503,"Production database must be separate")
+    return ProductionStore(Path(path).resolve())
+
+
+def production_operation(operation):
+    try:
+        return inventory_response(**{**operation(),"execucao_operacional":False,"identidades_verificadas":False,
+            "medicao_verificada":False,"estoque_movimentado":False,"maquina_liberada":False})
+    except PlanningConflict:
+        raise HTTPException(409,"Shift capacity, state, order or declared actor conflict")
+    except PlanningMissing:
+        raise HTTPException(404,"Shift or production order not registered")
+    except (OSError,sqlite3.Error):
+        raise HTTPException(503,"Production planning unavailable")
+
+
+@app.post("/api/v3/pcp/turnos",status_code=201,dependencies=[Depends(require_integration_key)])
+def production_create_shift(data: ProductionShift):
+    return production_operation(lambda: {"turno":production_store().create_shift(data)})
+
+
+@app.get("/api/v3/pcp/turnos",dependencies=[Depends(require_integration_key)])
+def production_shifts():
+    return production_operation(lambda: {"turnos":production_store().shifts()})
+
+
+@app.post("/api/v3/pcp/ordens",status_code=201,dependencies=[Depends(require_integration_key)])
+def production_create_order(data: ProductionOrder):
+    return production_operation(lambda: {"ordem":production_store().create_order(data)})
+
+
+@app.get("/api/v3/pcp/detalhes",dependencies=[Depends(require_integration_key)])
+def production_shift_details(codigo: Code):
+    return production_operation(lambda: production_store().detail(codigo))
+
+
+@app.get("/api/v3/pcp/prontidao",dependencies=[Depends(require_integration_key)])
+def production_readiness_report(codigo: Code):
+    def read():
+        shift,orders=production_store().readiness_context(codigo)
+        return production_readiness(shift,orders)
+    return production_operation(read)
+
+
+@app.post("/api/v3/pcp/eventos",status_code=201,dependencies=[Depends(require_integration_key)])
+def production_event(data: ProductionEvent):
+    return production_operation(lambda: {"evento":production_store().event(data)})
+
+
+@app.get("/api/v3/pcp/historico",dependencies=[Depends(require_integration_key)])
+def production_history(codigo: Code,before: int | None = Query(None,ge=1,le=9223372036854775807),
+                       limit: int = Query(50,ge=1,le=100)):
+    return production_operation(lambda: production_store().history(codigo,before,limit))
+
+
+@app.get("/api/v3/pcp/indicadores",dependencies=[Depends(require_integration_key)])
+def production_indicators(data_referencia: DateText):
+    try:
+        checked_date(data_referencia)
+    except ValueError:
+        raise HTTPException(422,"Invalid reference date")
+    return production_operation(lambda: production_store().indicators(data_referencia))
+
+
+@app.get("/pcp",response_class=HTMLResponse,include_in_schema=False)
+def production_dashboard():
+    return HTMLResponse(Path(__file__).with_name("production_planning.html").read_text(encoding="utf-8"),
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})

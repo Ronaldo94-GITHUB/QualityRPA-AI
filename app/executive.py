@@ -18,6 +18,7 @@ from app.quality_audits import APP_ID as SGQ_ID
 from app.admin_processes import APP_ID as ADMIN_ID
 from app.projects import APP_ID as PROJECT_ID, project_metrics
 from app.process_engineering import APP_ID as ENGINEERING_ID, engineering_metrics
+from app.production_planning import APP_ID as PRODUCTION_ID, planning_metrics
 
 # No store constructors: reporting never creates or migrates databases.
 # Each source has an independent read transaction. No cross-ledger atomicity.
@@ -31,6 +32,7 @@ SOURCES = {
     "administrativo": ("QUALITYRPA_ADMIN_PATH", ADMIN_ID, {"admin_processes","admin_requests","admin_events"}),
     "projetos": ("QUALITYRPA_PROJECTS_PATH", PROJECT_ID, {"improvement_projects","improvement_tasks","improvement_events"}),
     "engenharia": ("QUALITYRPA_ENGINEERING_PATH", ENGINEERING_ID, {"engineering_revisions","engineering_events"}),
+    "pcp": ("QUALITYRPA_PRODUCTION_PLAN_PATH", PRODUCTION_ID, {"production_shifts","production_orders","production_events"}),
     "industrial": ("QUALITYRPA_HISTORY_PATH", 0, {"history","history_requests"}),
     "automacao": ("QUALITYRPA_AUTOMATION_PATH", 0, {"workflows"}),
 }
@@ -38,7 +40,7 @@ LABELS = {
     "estoque":"Estoque e almoxarifado", "pcm":"Ativos e manutenção preventiva",
     "ordens_servico":"Ordens de serviço", "compras":"Compras e suprimentos",
     "qualidade":"Não conformidades", "sgq":"Auditorias e documentos",
-    "administrativo":"Processos administrativos", "projetos":"Projetos e melhoria contínua", "engenharia":"Engenharia de processos", "industrial":"Histórico industrial",
+    "administrativo":"Processos administrativos", "projetos":"Projetos e melhoria contínua", "engenharia":"Engenharia de processos", "pcp":"Planejamento e controle da produção", "industrial":"Histórico industrial",
     "automacao":"Automation Center",
 }
 
@@ -137,6 +139,8 @@ def read_metrics(db, source, reference, equipment, clock):
         return project_metrics(db,reference)
     if source == "engenharia":
         return engineering_metrics(db)
+    if source == "pcp":
+        return planning_metrics(db,reference)
     if source == "industrial":
         # History records are client-reported, not verified. Only consider
         # demo-labelled records. No mixed-equipment OEE or raw content leaks.
@@ -244,7 +248,7 @@ def overview(reference,equipment=None,targets=None,environ=None,clock=time.time)
     alerts=[]
     for source,metric in (("estoque","abaixo_minimo"),("pcm","preventivas_atrasadas"),("ordens_servico","atrasadas"),
                           ("compras","aguardando_aprovacao"),("qualidade","atrasadas"),("sgq","planejadas_atrasadas"),
-                          ("administrativo","atrasadas"),("projetos","atrasados"),("projetos","tarefas_atrasadas"),("engenharia","mapas_com_deficit_capacidade"),("automacao","expirados")):
+                          ("administrativo","atrasadas"),("projetos","atrasados"),("projetos","tarefas_atrasadas"),("engenharia","mapas_com_deficit_capacidade"),("pcp","ordens_pcp_atrasadas"),("pcp","ordens_pcp_programadas_apos_prazo"),("automacao","expirados")):
         value=modules[source]["indicadores"].get(metric)
         if value is not None and value>0:
             alerts.append({"fonte":source,"indicador":metric,"quantidade":value})

@@ -11,3 +11,5 @@ Metas de exemplo editáveis: SLA 90%, OEE 85%, OS atrasadas 0, materiais abaixo 
 Escopo local e sintético, nenhuma integração com a INNA, nenhuma execução operacional, autorização de produção ou lançamento financeiro. Homologação em navegador e controles de identidade real/por função continuam separados.
 
 IND12 adiciona a fonte independente de engenharia de processos: revisões de mapas e déficit de capacidade teórica do cenário proposto aprovado, sem registros individuais.
+
+IND13 adiciona o PCP como 12ª fonte independente: turnos, demanda e ordens, atrasos e atendimento declarado da demanda encerrada, sem inferir produtividade observada ou movimentar materiais.
