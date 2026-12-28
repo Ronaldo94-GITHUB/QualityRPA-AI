@@ -564,7 +564,7 @@ def inventory_store():
     if not path:
         raise HTTPException(503, "Inventory disabled")
     resolved = Path(path).resolve()
-    for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH", "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_ASSETS_PATH", "QUALITYRPA_WORK_ORDERS_PATH"):
+    for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH", "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_ASSETS_PATH", "QUALITYRPA_WORK_ORDERS_PATH", "QUALITYRPA_PURCHASING_PATH"):
         other = os.getenv(variable)
         if other and resolved == Path(other).resolve():
             raise HTTPException(503, "Inventory path must be separate")
@@ -651,7 +651,7 @@ def asset_store():
         raise HTTPException(503, "Assets disabled")
     resolved = Path(path).resolve()
     for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH",
-                     "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_INVENTORY_PATH", "QUALITYRPA_WORK_ORDERS_PATH"):
+                     "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_INVENTORY_PATH", "QUALITYRPA_WORK_ORDERS_PATH", "QUALITYRPA_PURCHASING_PATH"):
         other = os.getenv(variable)
         if other and resolved == Path(other).resolve():
             raise HTTPException(503, "Asset path must be separate")
@@ -718,7 +718,7 @@ def work_order_store():
         raise HTTPException(503, "Work orders disabled")
     resolved = Path(path).resolve()
     for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH",
-                     "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_INVENTORY_PATH", "QUALITYRPA_ASSETS_PATH"):
+                     "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_INVENTORY_PATH", "QUALITYRPA_ASSETS_PATH", "QUALITYRPA_PURCHASING_PATH"):
         other = os.getenv(variable)
         if other and resolved == Path(other).resolve():
             raise HTTPException(503, "Work order path must be separate")
@@ -759,6 +759,93 @@ def work_order_materials():
 @app.get("/ordens-servico", response_class=HTMLResponse, include_in_schema=False)
 def work_orders_dashboard():
     return HTMLResponse(Path(__file__).with_name("work_orders.html").read_text(encoding="utf-8"),
+                        headers={"Cache-Control":"no-store", "X-Content-Type-Options":"nosniff",
+                                 "Referrer-Policy":"no-referrer", "X-Frame-Options":"DENY",
+                                 "Content-Security-Policy":DASHBOARD_CSP})
+
+
+# IND06: purchasing simulation. No supplier contact, payment, or stock movement.
+from app.purchasing import (
+    PurchaseStore, SupplierCreate, PurchaseCreate, QuoteCreate, PurchaseTransition,
+    Status as PurchaseStatus, PurchaseConflict, PurchaseMissing, shortage_snapshot,
+)
+
+
+def purchasing_store():
+    path = os.getenv("QUALITYRPA_PURCHASING_PATH")
+    if not path:
+        raise HTTPException(503, "Purchasing disabled")
+    resolved = Path(path).resolve()
+    for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH", "QUALITYRPA_AI_AUDIT_PATH",
+                     "QUALITYRPA_INVENTORY_PATH", "QUALITYRPA_ASSETS_PATH", "QUALITYRPA_WORK_ORDERS_PATH"):
+        other = os.getenv(variable)
+        if other and resolved == Path(other).resolve():
+            raise HTTPException(503, "Purchasing path must be separate")
+    return PurchaseStore(resolved)
+
+
+def purchasing_operation(operation):
+    try:
+        return inventory_response(**operation(), compra_real=False, pagamento_real=False,
+                                  movimentacao_estoque=False)
+    except PurchaseConflict:
+        raise HTTPException(409, "Purchase, quote or transition conflict")
+    except PurchaseMissing:
+        raise HTTPException(404, "Material, request or supplier not registered")
+    except (sqlite3.Error, OSError):
+        raise HTTPException(503, "Purchasing unavailable")
+
+
+@app.post("/api/v3/compras/fornecedores", status_code=201, dependencies=[Depends(require_integration_key)])
+def purchasing_supplier_create(data: SupplierCreate):
+    return purchasing_operation(lambda: {"fornecedor": purchasing_store().supplier(data)})
+
+
+@app.get("/api/v3/compras/fornecedores", dependencies=[Depends(require_integration_key)])
+def purchasing_suppliers():
+    return purchasing_operation(lambda: {"fornecedores": purchasing_store().suppliers()})
+
+
+@app.get("/api/v3/compras/necessidades", dependencies=[Depends(require_integration_key)])
+def purchasing_needs():
+    return purchasing_operation(lambda: {"necessidades": shortage_snapshot(
+        inventory_store().list_materials(), work_order_store().list_orders(), purchasing_store().list_requests())})
+
+
+@app.post("/api/v3/compras", status_code=201, dependencies=[Depends(require_integration_key)])
+def purchasing_create(data: PurchaseCreate):
+    return purchasing_operation(lambda: {"solicitacao": purchasing_store().create(data, inventory_store(), work_order_store())})
+
+
+@app.get("/api/v3/compras", dependencies=[Depends(require_integration_key)])
+def purchasing_list(status: PurchaseStatus | None = None):
+    return purchasing_operation(lambda: {"solicitacoes": purchasing_store().list_requests(status)})
+
+
+@app.post("/api/v3/compras/cotacoes", status_code=201, dependencies=[Depends(require_integration_key)])
+def purchasing_quote_create(data: QuoteCreate):
+    return purchasing_operation(lambda: {"cotacao": purchasing_store().quote(data)})
+
+
+@app.get("/api/v3/compras/cotacoes", dependencies=[Depends(require_integration_key)])
+def purchasing_quotes(codigo: Code):
+    return purchasing_operation(lambda: {"cotacoes": purchasing_store().quotes(codigo)})
+
+
+@app.post("/api/v3/compras/transicoes", status_code=201, dependencies=[Depends(require_integration_key)])
+def purchasing_transition(data: PurchaseTransition):
+    return purchasing_operation(lambda: {"evento": purchasing_store().transition(data)})
+
+
+@app.get("/api/v3/compras/historico", dependencies=[Depends(require_integration_key)])
+def purchasing_history(codigo: Code | None = None, before: int | None = Query(None, ge=1, le=9223372036854775807),
+                       limit: int = Query(100, ge=1, le=100)):
+    return purchasing_operation(lambda: purchasing_store().history(codigo, before, limit))
+
+
+@app.get("/compras", response_class=HTMLResponse, include_in_schema=False)
+def purchasing_dashboard():
+    return HTMLResponse(Path(__file__).with_name("purchasing.html").read_text(encoding="utf-8"),
                         headers={"Cache-Control":"no-store", "X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer", "X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})

@@ -36,7 +36,7 @@ def request(base, path, *, key=None, payload=None):
 def verify(base, key):
     status, _, data = request(base, "/health")
     assert status == 200 and json.loads(data)["status"] == "online"
-    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico"):
+    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras"):
         status, headers, _ = request(base, path)
         headers = {k.lower(): v for k, v in headers.items()}
         assert status == 200 and headers.get("cache-control") == "no-store"
@@ -172,6 +172,48 @@ def verify(base, key):
     assert status == 200 and len(json.loads(data)["movimentos"]) == 2
 
 
+    # IND06: real loopback HTTP, with synthetic OS shortage and no stock mutation.
+    purchase_url="/api/v3/compras"
+    corrective={"codigo":"DEMO-OS-C1","equipamento":"DEMO-M1","tipo":"corretiva",
+                "prazo":"2027-01-28","prioridade":"alta","duracao_minutos":60,
+                "falha":"mecanica","materiais":[{"codigo":"DEMO-SMOKE","quantidade":12}]}
+    assert request(base,orders_url,key=key,payload=corrective)[0] == 201
+    stock_before=request(base,materials_url,key=key)[2]
+    movements_before=request(base,movements_url,key=key)[2]
+    orders_before=request(base,orders_url,key=key)[2]
+    assert request(base,purchase_url)[0] == 401
+    status,_,data=request(base,purchase_url+"/necessidades",key=key)
+    assert status == 200 and json.loads(data)["necessidades"][0]["quantidade_sugerida"] == 2
+    req={"codigo":"DEMO-SC-1","material":"DEMO-SMOKE","quantidade":2,"solicitante_demo":"DEMO-SOLICITANTE"}
+    status,_,data=request(base,purchase_url,key=key,payload=req)
+    assert status == 201 and json.loads(data)["solicitacao"]["status"] == "aberta"
+    assert request(base,purchase_url,key=key,payload=req)[2] == data
+    assert request(base,purchase_url,key=key,payload={**req,"codigo":"DEMO-SC-2"})[0] == 409
+    decision={"operacao_id":uuid4().hex,"codigo":"DEMO-SC-1","estado_esperado":"aberta",
+              "acao":"aprovar","responsavel_demo":"DEMO-REVISOR","confirma_simulacao":True,"fornecedor":"DEMO-FORN-1"}
+    assert request(base,purchase_url+"/transicoes",key=key,payload=decision)[0] == 409
+    for i in (1,2):
+        supplier=f"DEMO-FORN-{i}"
+        assert request(base,purchase_url+"/fornecedores",key=key,
+                       payload={"codigo":supplier,"categoria":"geral"})[0] == 201
+        assert request(base,purchase_url+"/cotacoes",key=key,payload={"solicitacao":"DEMO-SC-1",
+            "fornecedor":supplier,"preco_unitario_centavos":100*i,"frete_centavos":50,"prazo_dias":3})[0] == 201
+    status,_,data=request(base,purchase_url+"/cotacoes?codigo=DEMO-SC-1",key=key)
+    assert status == 200 and json.loads(data)["cotacoes"][0]["total_centavos"] == 250
+    status,_,data=request(base,purchase_url+"/transicoes",key=key,payload=decision)
+    assert status == 201 and json.loads(data)["evento"]["estado_novo"] == "aprovada"
+    assert request(base,purchase_url+"/transicoes",key=key,payload=decision)[2] == data
+    receipt={**decision,"operacao_id":uuid4().hex,"estado_esperado":"aprovada","acao":"receber",
+             "fornecedor":None,"quantidade_recebida":2}
+    status,_,data=request(base,purchase_url+"/transicoes",key=key,payload=receipt)
+    result=json.loads(data)
+    assert status == 201 and result["evento"]["estado_novo"] == "recebida"
+    assert all(not result[k] for k in ("compra_real","pagamento_real","movimentacao_estoque","acao_autorizada"))
+    assert request(base,materials_url,key=key)[2] == stock_before
+    assert request(base,movements_url,key=key)[2] == movements_before
+    assert request(base,orders_url,key=key)[2] == orders_before
+
+
 def main():
     root = Path(__file__).resolve().parents[1]
     key = secrets.token_urlsafe(48)
@@ -192,6 +234,7 @@ def main():
             "QUALITYRPA_INVENTORY_PATH": str(data / "inventory.sqlite"),
             "QUALITYRPA_ASSETS_PATH": str(data / "assets.sqlite"),
             "QUALITYRPA_WORK_ORDERS_PATH": str(data / "orders.sqlite"),
+            "QUALITYRPA_PURCHASING_PATH": str(data / "purchases.sqlite"),
             "QUALITYRPA_AI_AUDIT_PATH": str(data / "audit.sqlite"),
         })
         base = f"http://127.0.0.1:{port}"
@@ -227,6 +270,7 @@ def main():
     print("SYNTHETIC_PCM_RUNTIME=PASS")
     print("SYNTHETIC_ASSETS_RUNTIME=PASS")
     print("SYNTHETIC_WORK_ORDERS_RUNTIME=PASS")
+    print("SYNTHETIC_PURCHASING_RUNTIME=PASS")
     print("DATABASE_SCOPE=DISPOSABLE_SYNTHETIC")
     print("PRODUCTION_PROMOTION=BLOCKED")
 
