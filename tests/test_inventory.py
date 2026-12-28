@@ -1,5 +1,6 @@
 import sqlite3
 import unittest
+from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -100,13 +101,16 @@ class InventoryTests(unittest.TestCase):
 
     def test_non_inventory_database_preserved(self):
         other = Path(self.tmp.name) / "other.sqlite"
-        with sqlite3.connect(other) as db:
+        with closing(sqlite3.connect(other)) as db, db:
             db.execute("CREATE TABLE original(value TEXT)")
             db.execute("INSERT INTO original VALUES ('keep')")
         original = other.read_bytes()
         with self.assertRaises(sqlite3.DatabaseError):
             InventoryStore(other)
         self.assertEqual(other.read_bytes(), original)
+        # Exercise Windows cleanup immediately: neither fixture nor rejected store may retain a handle.
+        other.unlink()
+        self.assertFalse(other.exists())
 
     def test_missing_material_and_validation(self):
         with self.assertRaises(InventoryMissing):
