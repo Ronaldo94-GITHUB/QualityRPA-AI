@@ -875,8 +875,8 @@ def nc_store():
 
 def nc_operation(operation):
     try:
-        return inventory_response(**operation(), execucao_operacional=False,
-                                  evidencia_verificada_externamente=False, conformidade_certificada=False)
+        return inventory_response(**{**operation(), "execucao_operacional":False,
+                                     "evidencia_verificada_externamente":False, "conformidade_certificada":False})
     except NCConflict:
         raise HTTPException(409, "NC, action, review or cycle conflict")
     except NCMissing:

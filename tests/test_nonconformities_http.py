@@ -84,6 +84,8 @@ class NCHTTPTests(unittest.TestCase):
         self.assertEqual(len(self.get("/detalhes?codigo=DEMO-NC-1").json()["acoes"]),2)
         methods=self.get("/ferramentas?codigo=DEMO-NC-1").json()
         self.assertEqual(methods["investigacao_metodo"]["metodo"],"Ishikawa")
+        self.assertFalse(methods["evidencia_verificada_externamente"])
+        self.assertFalse(methods["conformidade_certificada"])
         self.assertEqual(len(methods["planos_5w2h"]),2)
         self.assertEqual(len(self.get("/historico").json()["eventos"]),8)
         self.assertEqual(self.get("/indicadores?data_referencia=2027-02-01").json()["verificacoes_eficazes"],1)
