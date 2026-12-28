@@ -176,6 +176,7 @@ def history_store():
     path = os.environ.get("QUALITYRPA_HISTORY_PATH")
     if not path:
         raise HTTPException(503, "History disabled")
+    reject_admin_collision(path)
     try:
         return HistoryStore(Path(path))
     except sqlite3.Error:
@@ -354,6 +355,7 @@ ai_limiter = RequestLimiter()
 def record_ai_event(event):
     path = os.getenv("QUALITYRPA_AI_AUDIT_PATH")
     if path:
+        reject_admin_collision(path)
         try:
             AuditStore(path).record(event)
         except sqlite3.Error:
@@ -364,6 +366,7 @@ def ai_audit_counts():
     path = os.getenv("QUALITYRPA_AI_AUDIT_PATH")
     if not path:
         raise HTTPException(status_code=503, detail="Audit not configured")
+    reject_admin_collision(path)
     try:
         counts = AuditStore(path).counts()
     except sqlite3.Error:
@@ -450,6 +453,7 @@ def automation_store():
     path=os.getenv("QUALITYRPA_AUTOMATION_PATH")
     if not path:
         raise HTTPException(status_code=503,detail="Automation not configured")
+    reject_admin_collision(path)
     return WorkflowStore(path)
 
 @app.post("/api/v2/automacao/processos", dependencies=[Depends(require_integration_key)], status_code=201)
@@ -564,10 +568,11 @@ def inventory_store():
     if not path:
         raise HTTPException(503, "Inventory disabled")
     resolved = Path(path).resolve()
-    for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH", "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_ASSETS_PATH", "QUALITYRPA_WORK_ORDERS_PATH", "QUALITYRPA_PURCHASING_PATH", "QUALITYRPA_NC_PATH", "QUALITYRPA_SGQ_AUDIT_PATH"):
+    for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH", "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_ASSETS_PATH", "QUALITYRPA_WORK_ORDERS_PATH", "QUALITYRPA_PURCHASING_PATH", "QUALITYRPA_NC_PATH", "QUALITYRPA_SGQ_AUDIT_PATH", "QUALITYRPA_ADMIN_PATH"):
         other = os.getenv(variable)
         if other and resolved == Path(other).resolve():
             raise HTTPException(503, "Inventory path must be separate")
+    reject_admin_collision(resolved)
     return InventoryStore(resolved)
 
 def inventory_response(**values):
@@ -651,10 +656,11 @@ def asset_store():
         raise HTTPException(503, "Assets disabled")
     resolved = Path(path).resolve()
     for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH",
-                     "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_INVENTORY_PATH", "QUALITYRPA_WORK_ORDERS_PATH", "QUALITYRPA_PURCHASING_PATH", "QUALITYRPA_NC_PATH", "QUALITYRPA_SGQ_AUDIT_PATH"):
+                     "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_INVENTORY_PATH", "QUALITYRPA_WORK_ORDERS_PATH", "QUALITYRPA_PURCHASING_PATH", "QUALITYRPA_NC_PATH", "QUALITYRPA_SGQ_AUDIT_PATH", "QUALITYRPA_ADMIN_PATH"):
         other = os.getenv(variable)
         if other and resolved == Path(other).resolve():
             raise HTTPException(503, "Asset path must be separate")
+    reject_admin_collision(resolved)
     return AssetStore(resolved)
 
 def asset_operation(operation, *args, **kwargs):
@@ -718,10 +724,11 @@ def work_order_store():
         raise HTTPException(503, "Work orders disabled")
     resolved = Path(path).resolve()
     for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH",
-                     "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_INVENTORY_PATH", "QUALITYRPA_ASSETS_PATH", "QUALITYRPA_PURCHASING_PATH", "QUALITYRPA_NC_PATH", "QUALITYRPA_SGQ_AUDIT_PATH"):
+                     "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_INVENTORY_PATH", "QUALITYRPA_ASSETS_PATH", "QUALITYRPA_PURCHASING_PATH", "QUALITYRPA_NC_PATH", "QUALITYRPA_SGQ_AUDIT_PATH", "QUALITYRPA_ADMIN_PATH"):
         other = os.getenv(variable)
         if other and resolved == Path(other).resolve():
             raise HTTPException(503, "Work order path must be separate")
+    reject_admin_collision(resolved)
     return WorkOrderStore(resolved)
 
 def work_order_operation(operation):
@@ -777,10 +784,11 @@ def purchasing_store():
         raise HTTPException(503, "Purchasing disabled")
     resolved = Path(path).resolve()
     for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH", "QUALITYRPA_AI_AUDIT_PATH",
-                     "QUALITYRPA_INVENTORY_PATH", "QUALITYRPA_ASSETS_PATH", "QUALITYRPA_WORK_ORDERS_PATH", "QUALITYRPA_NC_PATH", "QUALITYRPA_SGQ_AUDIT_PATH"):
+                     "QUALITYRPA_INVENTORY_PATH", "QUALITYRPA_ASSETS_PATH", "QUALITYRPA_WORK_ORDERS_PATH", "QUALITYRPA_NC_PATH", "QUALITYRPA_SGQ_AUDIT_PATH", "QUALITYRPA_ADMIN_PATH"):
         other = os.getenv(variable)
         if other and resolved == Path(other).resolve():
             raise HTTPException(503, "Purchasing path must be separate")
+    reject_admin_collision(resolved)
     return PurchaseStore(resolved)
 
 
@@ -866,10 +874,11 @@ def nc_store():
     resolved = Path(path).resolve()
     for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH", "QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH", "QUALITYRPA_ASSETS_PATH", "QUALITYRPA_WORK_ORDERS_PATH",
-                     "QUALITYRPA_PURCHASING_PATH", "QUALITYRPA_SGQ_AUDIT_PATH"):
+                     "QUALITYRPA_PURCHASING_PATH", "QUALITYRPA_SGQ_AUDIT_PATH", "QUALITYRPA_ADMIN_PATH"):
         other = os.getenv(variable)
         if other and resolved == Path(other).resolve():
             raise HTTPException(503, "SGQ path must be separate")
+    reject_admin_collision(resolved)
     return NCStore(resolved)
 
 
@@ -963,10 +972,11 @@ def quality_audit_store():
     resolved=Path(path).resolve()
     for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
-                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH"):
+                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_ADMIN_PATH"):
         other=os.getenv(variable)
         if other and resolved==Path(other).resolve():
             raise HTTPException(503,"SGQ audit path must be separate")
+    reject_admin_collision(resolved)
     return QualityAuditStore(resolved)
 
 
@@ -1046,6 +1056,120 @@ def sgq_indicators(data_referencia: DateText):
 @app.get("/auditorias-qualidade",response_class=HTMLResponse,include_in_schema=False)
 def sgq_audit_dashboard():
     return HTMLResponse(Path(__file__).with_name("quality_audits.html").read_text(encoding="utf-8"),
+                        headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
+                                 "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
+                                 "Content-Security-Policy":DASHBOARD_CSP})
+
+
+# IND09: isolated synthetic administrative processes and read-only automation reference.
+from app.admin_processes import (
+    AdminStore, AdminConflict, AdminMissing, Process as AdminProcess,
+    Request as AdminRequest, Transition as AdminTransition, State as AdminState,
+    OperationID as AdminOperationID, automation_reference,
+)
+
+def same_configured_path(path, other):
+    if not other:
+        return False
+    first, second = Path(path).resolve(), Path(other).resolve()
+    return first == second or (first.exists() and second.exists() and first.samefile(second))
+
+
+def reject_admin_collision(path):
+    if same_configured_path(path, os.getenv("QUALITYRPA_ADMIN_PATH")):
+        raise HTTPException(503,"Administrative database must be separate")
+
+
+def admin_store():
+    path = os.getenv("QUALITYRPA_ADMIN_PATH")
+    if not path:
+        raise HTTPException(503,"Administrative processes disabled")
+    for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
+                     "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
+                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH"):
+        if same_configured_path(path,os.getenv(variable)):
+            raise HTTPException(503,"Administrative database must be separate")
+    return AdminStore(Path(path).resolve())
+
+
+def admin_operation(operation):
+    try:
+        return inventory_response(**{**operation(),"execucao_operacional":False,"automacao_disparada":False,
+            "identidades_verificadas":False})
+    except AdminConflict:
+        raise HTTPException(409,"Administrative process, actor or operation conflict")
+    except AdminMissing:
+        raise HTTPException(404,"Administrative record or automation reference missing")
+    except (sqlite3.Error,OSError):
+        raise HTTPException(503,"Administrative service unavailable")
+
+
+@app.post("/api/v3/administrativo/processos",status_code=201,dependencies=[Depends(require_integration_key)])
+def admin_process_create(data: AdminProcess):
+    return admin_operation(lambda: {"processo":admin_store().create_process(data)})
+
+
+@app.get("/api/v3/administrativo/processos",dependencies=[Depends(require_integration_key)])
+def admin_process_list():
+    return admin_operation(lambda: {"processos":admin_store().processes()})
+
+
+@app.get("/api/v3/administrativo/mapa",dependencies=[Depends(require_integration_key)])
+def admin_process_map(codigo: Code):
+    return admin_operation(lambda: {"mapa":admin_store().map(codigo)})
+
+
+@app.post("/api/v3/administrativo/solicitacoes",status_code=201,dependencies=[Depends(require_integration_key)])
+def admin_request_create(data: AdminRequest):
+    return admin_operation(lambda: {"solicitacao":admin_store().create_request(data)})
+
+
+@app.get("/api/v3/administrativo/solicitacoes",dependencies=[Depends(require_integration_key)])
+def admin_request_list(status: AdminState | None = None):
+    return admin_operation(lambda: {"solicitacoes":admin_store().requests(status)})
+
+
+@app.get("/api/v3/administrativo/solicitacoes/detalhes",dependencies=[Depends(require_integration_key)])
+def admin_request_details(codigo: Code):
+    return admin_operation(lambda: {"solicitacao":admin_store().details(codigo)})
+
+
+@app.post("/api/v3/administrativo/transicoes",status_code=201,dependencies=[Depends(require_integration_key)])
+def admin_request_transition(data: AdminTransition):
+    return admin_operation(lambda: {"evento":admin_store().transition(data)})
+
+
+@app.get("/api/v3/administrativo/historico",dependencies=[Depends(require_integration_key)])
+def admin_history(codigo: Code,before: int | None = Query(None,ge=1,le=9223372036854775807),
+                  limit: int = Query(100,ge=1,le=100)):
+    return admin_operation(lambda: admin_store().history(codigo,before,limit))
+
+
+@app.get("/api/v3/administrativo/indicadores",dependencies=[Depends(require_integration_key)])
+def admin_indicators(data_referencia: DateText):
+    try:
+        checked_date(data_referencia)
+    except ValueError:
+        raise HTTPException(422,"Invalid reference date")
+    return admin_operation(lambda: admin_store().indicators(data_referencia))
+
+
+@app.get("/api/v3/administrativo/automacao",dependencies=[Depends(require_integration_key)])
+def admin_automation_preview(codigo: Code, workflow_id: AdminOperationID):
+    def read():
+        record = admin_store().details(codigo)
+        path = os.getenv("QUALITYRPA_AUTOMATION_PATH")
+        if not path:
+            raise HTTPException(503,"Automation not configured")
+        reject_admin_collision(path)
+        return {"solicitacao":record["codigo"],"referencia":automation_reference(path,workflow_id),
+                "associacao_verificada":False}
+    return admin_operation(read)
+
+
+@app.get("/processos-administrativos",response_class=HTMLResponse,include_in_schema=False)
+def admin_dashboard():
+    return HTMLResponse(Path(__file__).with_name("admin_processes.html").read_text(encoding="utf-8"),
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})

@@ -36,7 +36,7 @@ def request(base, path, *, key=None, payload=None):
 def verify(base, key):
     status, _, data = request(base, "/health")
     assert status == 200 and json.loads(data)["status"] == "online"
-    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras", "/nao-conformidades", "/auditorias-qualidade"):
+    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras", "/nao-conformidades", "/auditorias-qualidade", "/processos-administrativos"):
         status, headers, _ = request(base, path)
         headers = {k.lower(): v for k, v in headers.items()}
         assert status == 200 and headers.get("cache-control") == "no-store"
@@ -307,6 +307,38 @@ def verify(base, key):
     assert request(base,nc_url,key=key)[2] == nc_before
 
 
+    admin="/api/v3/administrativo"
+    template={"codigo":"DEMO-PROC-1","setor":"DEMO-ADMIN","categoria":"administrativo",
+              "prioridade":"normal","sla_dias":5,"confirma_simulacao":True,
+              "tarefas":[{"codigo":"DEMO-T1","responsavel_demo":"DEMO-RESP","tipo":"conferencia","prazo_dias":2}]}
+    assert request(base,admin+"/processos",payload=template)[0] == 401
+    assert request(base,admin+"/processos",key=key,payload=template)[0] == 201
+    status,_,data=request(base,admin+"/mapa?codigo=DEMO-PROC-1",key=key)
+    assert status == 200 and json.loads(data)["mapa"]["tipo"] == "bpmn_simplificada"
+    service_request={"codigo":"DEMO-SOL-1","processo":"DEMO-PROC-1","solicitante_demo":"DEMO-SOLICITANTE",
+                     "data_abertura":"2026-12-27","confirma_simulacao":True}
+    assert request(base,admin+"/solicitacoes",key=key,payload=service_request)[0] == 201
+    def admin_change(action,expected,actor,task=None):
+        return {"operacao_id":uuid4().hex,"codigo":"DEMO-SOL-1","acao":action,"estado_esperado":expected,
+                "ator_demo":actor,"evidencia_demo":"DEMO-EVID","data_evento":"2026-12-28",
+                "tarefa":task,"confirma_simulacao":True}
+    assert request(base,admin+"/transicoes",key=key,payload=admin_change("aprovar","aberta","DEMO-RESP"))[0] == 409
+    approval=admin_change("aprovar","aberta","DEMO-APROVADOR")
+    status,_,data=request(base,admin+"/transicoes",key=key,payload=approval)
+    assert status == 201 and request(base,admin+"/transicoes",key=key,payload=approval)[2] == data
+    assert request(base,admin+"/transicoes",key=key,payload=admin_change("concluir_tarefa","em_execucao","DEMO-RESP","DEMO-T1"))[0] == 201
+    status,_,data=request(base,admin+"/transicoes",key=key,payload=admin_change("aprovar_final","em_revisao","DEMO-REVISOR"))
+    result=json.loads(data)
+    assert status == 201 and result["evento"]["estado_novo"] == "concluida"
+    assert all(not result[k] for k in ("execucao_operacional","automacao_disparada","acao_autorizada","identidades_verificadas"))
+    status,_,data=request(base,admin+"/indicadores?data_referencia=2026-12-28",key=key)
+    assert status == 200 and json.loads(data)["sla_pct"] == 100
+    status,_,data=request(base,admin+"/automacao?codigo=DEMO-SOL-1&workflow_id="+process["id"],key=key)
+    assert status == 200 and json.loads(data)["referencia"]["status"] == "approved"
+    assert not json.loads(data)["associacao_verificada"]
+    assert request(base,url+"/"+process["id"],key=key)[0] == 200
+
+
 def main():
     root = Path(__file__).resolve().parents[1]
     key = secrets.token_urlsafe(48)
@@ -330,6 +362,7 @@ def main():
             "QUALITYRPA_PURCHASING_PATH": str(data / "purchases.sqlite"),
             "QUALITYRPA_NC_PATH": str(data / "nc.sqlite"),
             "QUALITYRPA_SGQ_AUDIT_PATH": str(data / "sgq-audit.sqlite"),
+            "QUALITYRPA_ADMIN_PATH": str(data / "admin.sqlite"),
             "QUALITYRPA_AI_AUDIT_PATH": str(data / "audit.sqlite"),
         })
         base = f"http://127.0.0.1:{port}"
@@ -368,6 +401,7 @@ def main():
     print("SYNTHETIC_PURCHASING_RUNTIME=PASS")
     print("SYNTHETIC_NC_RUNTIME=PASS")
     print("SYNTHETIC_SGQ_AUDIT_RUNTIME=PASS")
+    print("SYNTHETIC_ADMIN_RUNTIME=PASS")
     print("DATABASE_SCOPE=DISPOSABLE_SYNTHETIC")
     print("PRODUCTION_PROMOTION=BLOCKED")
 
