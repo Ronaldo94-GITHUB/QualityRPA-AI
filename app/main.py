@@ -552,3 +552,68 @@ def material_dashboard():
                                  "Referrer-Policy": "no-referrer",
                                  "X-Frame-Options": "DENY",
                                  "Content-Security-Policy": DASHBOARD_CSP})
+
+
+# IND02: separate synthetic local warehouse. No external ERP or autonomous action.
+from app.inventory import (
+    Code, MaterialCreate, StockMovement, InventoryStore, InventoryConflict, InventoryMissing
+)
+
+def inventory_store():
+    path = os.getenv("QUALITYRPA_INVENTORY_PATH")
+    if not path:
+        raise HTTPException(503, "Inventory disabled")
+    resolved = Path(path).resolve()
+    for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH", "QUALITYRPA_AI_AUDIT_PATH"):
+        other = os.getenv(variable)
+        if other and resolved == Path(other).resolve():
+            raise HTTPException(503, "Inventory path must be separate")
+    return InventoryStore(resolved)
+
+def inventory_response(**values):
+    return {**values, "modo": "simulacao_local", "revisao_humana": True,
+            "acao_autorizada": False, "gravacao_externa": False}
+
+@app.post("/api/v3/estoque/materiais", status_code=201, dependencies=[Depends(require_integration_key)])
+def inventory_create(data: MaterialCreate):
+    try:
+        return inventory_response(material=inventory_store().create(data))
+    except InventoryConflict:
+        raise HTTPException(409, "Material conflict or demonstration limit")
+    except (sqlite3.Error, OSError):
+        raise HTTPException(503, "Inventory unavailable")
+
+@app.get("/api/v3/estoque/materiais", dependencies=[Depends(require_integration_key)])
+def inventory_list():
+    try:
+        return inventory_response(materiais=inventory_store().list_materials())
+    except (sqlite3.Error, OSError):
+        raise HTTPException(503, "Inventory unavailable")
+
+@app.post("/api/v3/estoque/movimentos", status_code=201, dependencies=[Depends(require_integration_key)])
+def inventory_move(data: StockMovement):
+    try:
+        return inventory_response(movimento=inventory_store().move(data))
+    except InventoryConflict:
+        raise HTTPException(409, "Movement conflict or insufficient balance")
+    except InventoryMissing:
+        raise HTTPException(404, "Material not registered")
+    except (sqlite3.Error, OSError):
+        raise HTTPException(503, "Inventory unavailable")
+
+@app.get("/api/v3/estoque/movimentos", dependencies=[Depends(require_integration_key)])
+def inventory_history(codigo: Code | None = None, before: int | None = Query(None, ge=1, le=9223372036854775807),
+                      limit: int = Query(100, ge=1, le=100)):
+    try:
+        return inventory_response(**inventory_store().list_movements(codigo, before, limit))
+    except (sqlite3.Error, OSError):
+        raise HTTPException(503, "Inventory unavailable")
+
+@app.get("/estoque", response_class=HTMLResponse, include_in_schema=False)
+def inventory_dashboard():
+    return HTMLResponse(Path(__file__).with_name("inventory.html").read_text(encoding="utf-8"),
+                        headers={"Cache-Control": "no-store",
+                                 "X-Content-Type-Options": "nosniff",
+                                 "Referrer-Policy": "no-referrer",
+                                 "X-Frame-Options": "DENY",
+                                 "Content-Security-Policy": DASHBOARD_CSP})

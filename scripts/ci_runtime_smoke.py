@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+from uuid import uuid4
 
 from openpyxl import load_workbook
 
@@ -35,7 +36,7 @@ def request(base, path, *, key=None, payload=None):
 def verify(base, key):
     status, _, data = request(base, "/health")
     assert status == 200 and json.loads(data)["status"] == "online"
-    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento"):
+    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque"):
         status, headers, _ = request(base, path)
         headers = {k.lower(): v for k, v in headers.items()}
         assert status == 200 and headers.get("cache-control") == "no-store"
@@ -69,6 +70,26 @@ def verify(base, key):
         assert book["Histórico"]["C2"].value == "Aprovado"
         book.close()
 
+    materials_url = "/api/v3/estoque/materiais"
+    movements_url = "/api/v3/estoque/movimentos"
+    item = {"codigo":"DEMO-SMOKE","unidade":"UN","estoque_minimo":3}
+    assert request(base, materials_url, payload=item)[0] == 401
+    status, _, data = request(base, materials_url, key=key, payload=item)
+    assert status == 201 and json.loads(data)["material"]["estoque_fisico"] == 0
+    event = {"operacao_id":uuid4().hex,"codigo":"DEMO-SMOKE","tipo":"entrada","quantidade":12}
+    status, _, data = request(base, movements_url, key=key, payload=event)
+    assert status == 201
+    assert not json.loads(data)["acao_autorizada"]
+    assert request(base, movements_url, key=key, payload=event)[2] == data
+    event.update(operacao_id=uuid4().hex,tipo="reserva",quantidade=2)
+    assert request(base, movements_url, key=key, payload=event)[0] == 201
+    event.update(operacao_id=uuid4().hex,tipo="saida",quantidade=11)
+    assert request(base, movements_url, key=key, payload=event)[0] == 409
+    status, _, data = request(base, materials_url, key=key)
+    assert status == 200 and json.loads(data)["materiais"][0]["disponivel"] == 10
+    status, _, data = request(base, movements_url, key=key)
+    assert status == 200 and len(json.loads(data)["movimentos"]) == 2
+
 
 def main():
     root = Path(__file__).resolve().parents[1]
@@ -87,6 +108,7 @@ def main():
             "QUALITYRPA_OCR_ENABLED": "false",
             "QUALITYRPA_AUTOMATION_PATH": str(data / "automation.sqlite"),
             "QUALITYRPA_HISTORY_PATH": str(data / "history.sqlite"),
+            "QUALITYRPA_INVENTORY_PATH": str(data / "inventory.sqlite"),
             "QUALITYRPA_AI_AUDIT_PATH": str(data / "audit.sqlite"),
         })
         base = f"http://127.0.0.1:{port}"
@@ -118,6 +140,7 @@ def main():
                     proc.kill()
                     proc.wait(timeout=10)
     print("LOOPBACK_RUNTIME_SMOKE=PASS")
+    print("SYNTHETIC_INVENTORY_RUNTIME=PASS")
     print("DATABASE_SCOPE=DISPOSABLE_SYNTHETIC")
     print("PRODUCTION_PROMOTION=BLOCKED")
 
