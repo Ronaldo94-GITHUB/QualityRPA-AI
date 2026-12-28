@@ -36,7 +36,7 @@ def request(base, path, *, key=None, payload=None):
 def verify(base, key):
     status, _, data = request(base, "/health")
     assert status == 200 and json.loads(data)["status"] == "online"
-    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras", "/nao-conformidades", "/auditorias-qualidade", "/processos-administrativos", "/gestao-empresarial", "/projetos-melhoria", "/engenharia-processos", "/pcp", "/lean", "/logistica", "/custos-industriais", "/comercial", "/riscos"):
+    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras", "/nao-conformidades", "/auditorias-qualidade", "/processos-administrativos", "/gestao-empresarial", "/projetos-melhoria", "/engenharia-processos", "/pcp", "/lean", "/logistica", "/custos-industriais", "/comercial", "/riscos", "/sustentabilidade"):
         status, headers, _ = request(base, path)
         headers = {k.lower(): v for k, v in headers.items()}
         assert status == 200 and headers.get("cache-control") == "no-store"
@@ -642,6 +642,40 @@ def verify(base, key):
     assert request(base,pcp+"/detalhes?codigo=DEMO-TURNO1",key=key)[2]==production_before
     assert request(base,materials_url,key=key)[2]==pcp_stock_before
 
+    # IND19: resource efficiency, comparable declared periods and review.
+    resources="/api/v3/sustentabilidade"
+    study={"codigo":"DEMO-REC1","setor_demo":"DEMO-PRODUCAO","equipamento_demo":"DEMO-M1","produto_demo":"DEMO-P1",
+           "responsavel_demo":"DEMO-RESP","inicio":"2026-12-20","fim":"2026-12-22","prazo_revisao":"2026-12-27",
+           "energia_wh":800000,"agua_l":8000,"residuos_g":50000,"residuos_valorizados_g":30000,"unidades":100,
+           "inicio_base":"2026-12-10","fim_base":"2026-12-12","energia_base_wh":1000000,"agua_base_l":10000,
+           "residuos_base_g":60000,"unidades_base":100,"meta_energia_pct":15,"meta_agua_pct":20,"meta_residuos_pct":20,
+           "fator_energia_gco2e_kwh":100,"fonte_fator_demo":"DEMO-FATOR","tarifa_energia_centavos_kwh":80,
+           "tarifa_agua_centavos_m3":300,"confirma_simulacao":True}
+    assert request(base,resources+"/estudos",payload=study)[0]==401
+    status,_,data=request(base,resources+"/estudos",key=key,payload=study)
+    result=json.loads(data)
+    assert status==201 and result["estudo"]["analise"]["energia_intensidade"]==8
+    assert result["estudo"]["analise"]["emissoes_energia_estimadas_kgco2e"]==80
+    assert result["estudo"]["analise"]["residuos_meta_atingida"] is False
+    for flag in ("acao_autorizada","inventario_emissoes_certificado","medicao_real_verificada","conformidade_ambiental_certificada","equipamento_controlado"):
+        assert not result[flag]
+    assert request(base,resources+"/estudos",key=key,payload={**study,"energia_wh":1})[0]==409
+    def resource_event(action,state,actor="DEMO-RESP"):
+        return {"codigo":"DEMO-REC1","operacao_id":uuid4().hex,"acao":action,"estado_esperado":state,
+                "ator_demo":actor,"evidencia_demo":"DEMO-EVID","data_evento":"2026-12-23","confirma_simulacao":True}
+    assert request(base,resources+"/eventos",key=key,payload=resource_event("submeter","rascunho"))[0]==201
+    assert request(base,resources+"/eventos",key=key,payload=resource_event("aprovar","em_revisao"))[0]==409
+    e=resource_event("aprovar","em_revisao","DEMO-REV")
+    status,_,data=request(base,resources+"/eventos",key=key,payload=e)
+    assert status==201 and request(base,resources+"/eventos",key=key,payload=e)[2]==data
+    status,_,data=request(base,resources+"/indicadores?data_referencia=2026-12-29",key=key)
+    assert status==200 and json.loads(data)["recursos_metas_atingidas"]==2
+    status,_,data=request(base,resources+"/contexto?tipo=producao&codigo=DEMO-OP1",key=key)
+    assert status==200 and json.loads(data)["referencia"]["dados"]["conformes_declarados"]==96
+    status,_,data=request(base,resources+"/contexto?tipo=custos&codigo=DEMO-COST1",key=key)
+    assert status==200 and json.loads(data)["referencia"]["dados"]["tipo"]=="producao"
+    assert request(base,pcp+"/detalhes?codigo=DEMO-TURNO1",key=key)[2]==production_before
+
     # Executive consolidation uses only existing synthetic ledgers, no writes.
     capture={"kind":"production","sector":"DEMO-PRODUCAO","equipment":"DEMO-M1",
              "result":{"oee_pct":81.25,"units_per_running_hour":57.14},"capture_id":"executive-demo"}
@@ -651,7 +685,7 @@ def verify(base, key):
     assert request(base,executive+"/resumo"+query)[0] == 401
     status,_,data=request(base,executive+"/resumo"+query,key=key)
     result=json.loads(data)
-    assert status == 200 and result["fontes_disponiveis"] == 17
+    assert status == 200 and result["fontes_disponiveis"] == 18
     assert result["somente_leitura"] and not result["execucao_operacional"]
     assert not result["acao_autorizada"] and not result["leitura_atomica_global"]
     modules=result["modulos"]
@@ -673,6 +707,7 @@ def verify(base, key):
     assert modules["crm"]["indicadores"]["crm_pedidos_aprovados"] == 1
     assert modules["riscos"]["indicadores"]["riscos_moderados"] == 1
     assert modules["riscos"]["indicadores"]["continuidade_metas_pct"] == 100
+    assert modules["sustentabilidade"]["indicadores"]["recursos_metas_atingidas"] == 2
     assert modules["industrial"]["indicadores"]["ultimo_oee_pct"] == 81.25
     assert modules["automacao"]["indicadores"]["aprovados"] == 1
     assert result["metas"][1]["status"] == "atingida"
@@ -714,6 +749,7 @@ def main():
             "QUALITYRPA_COSTS_PATH": str(data / "costs.sqlite"),
             "QUALITYRPA_CRM_PATH": str(data / "crm.sqlite"),
             "QUALITYRPA_RISK_PATH": str(data / "risks.sqlite"),
+            "QUALITYRPA_RESOURCES_PATH": str(data / "resources.sqlite"),
             "QUALITYRPA_AI_AUDIT_PATH": str(data / "audit.sqlite"),
         })
         base = f"http://127.0.0.1:{port}"
@@ -762,6 +798,7 @@ def main():
     print("SYNTHETIC_COSTS_RUNTIME=PASS")
     print("SYNTHETIC_CRM_RUNTIME=PASS")
     print("SYNTHETIC_RISK_RUNTIME=PASS")
+    print("SYNTHETIC_RESOURCE_RUNTIME=PASS")
     print("DATABASE_SCOPE=DISPOSABLE_SYNTHETIC")
     print("PRODUCTION_PROMOTION=BLOCKED")
 

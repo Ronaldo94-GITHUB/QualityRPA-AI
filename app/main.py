@@ -1076,7 +1076,7 @@ def same_configured_path(path, other):
 
 
 def reject_special_ledger_collision(path):
-    for variable in ("QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH","QUALITYRPA_CRM_PATH","QUALITYRPA_RISK_PATH"):
+    for variable in ("QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH","QUALITYRPA_CRM_PATH","QUALITYRPA_RISK_PATH","QUALITYRPA_RESOURCES_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Demonstration ledgers must be separate")
 
@@ -1087,7 +1087,7 @@ def admin_store():
         raise HTTPException(503,"Administrative processes disabled")
     for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
-                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH","QUALITYRPA_CRM_PATH","QUALITYRPA_RISK_PATH"):
+                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH","QUALITYRPA_CRM_PATH","QUALITYRPA_RISK_PATH","QUALITYRPA_RESOURCES_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Administrative database must be separate")
     return AdminStore(Path(path).resolve())
@@ -1225,7 +1225,7 @@ def project_store():
         raise HTTPException(503,"Improvement projects disabled")
     for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
-                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_ADMIN_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH","QUALITYRPA_CRM_PATH","QUALITYRPA_RISK_PATH"):
+                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_ADMIN_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH","QUALITYRPA_CRM_PATH","QUALITYRPA_RISK_PATH","QUALITYRPA_RESOURCES_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Project database must be separate")
     return ProjectStore(Path(path).resolve())
@@ -1304,7 +1304,7 @@ def engineering_store():
     for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
                      "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH",
-                     "QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH","QUALITYRPA_CRM_PATH","QUALITYRPA_RISK_PATH"):
+                     "QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH","QUALITYRPA_CRM_PATH","QUALITYRPA_RISK_PATH","QUALITYRPA_RESOURCES_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Engineering database must be separate")
     return EngineeringStore(Path(path).resolve())
@@ -1839,6 +1839,76 @@ def risk_upstream(tipo: Literal["producao","manutencao","qualidade"],codigo: Cod
 @app.get("/riscos",response_class=HTMLResponse,include_in_schema=False)
 def risk_dashboard():
     return HTMLResponse(Path(__file__).with_name("risk_management.html").read_text(encoding="utf-8"),
+                        headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
+                                 "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
+                                 "Content-Security-Policy":DASHBOARD_CSP})
+
+# IND19: declared environmental scenarios; no metering, operational or compliance actions.
+from app.sustainability import (ResourceStore, ResourceConflict, ResourceMissing,
+    Study as ResourceStudy, Event as ResourceEvent, ContextKind as ResourceContextKind,
+    context as resource_context)
+
+
+def resource_store():
+    path=os.getenv("QUALITYRPA_RESOURCES_PATH")
+    if not path:
+        raise HTTPException(503,"Resource ledger disabled")
+    for variable in PRODUCTION_LEDGER_PATHS:
+        if variable!="QUALITYRPA_RESOURCES_PATH" and same_configured_path(path,os.getenv(variable)):
+            raise HTTPException(503,"Resource database must be separate")
+    return ResourceStore(Path(path).resolve())
+
+
+def resource_operation(operation):
+    try:
+        return inventory_response(**{**operation(),"execucao_operacional":False,"identidades_verificadas":False,
+            "medicao_real_verificada":False,"inventario_emissoes_certificado":False,"conformidade_ambiental_certificada":False,
+            "economia_real_verificada":False,"lancamento_financeiro":False,"equipamento_controlado":False})
+    except ResourceConflict:
+        raise HTTPException(409,"Resource study, date, state or declared actor conflict")
+    except ResourceMissing:
+        raise HTTPException(404,"Resource study not registered")
+    except (OSError,sqlite3.Error,ValueError,KeyError,TypeError):
+        raise HTTPException(503,"Resource ledger unavailable")
+
+
+@app.post("/api/v3/sustentabilidade/estudos",status_code=201,dependencies=[Depends(require_integration_key)])
+def resource_create(data: ResourceStudy):
+    return resource_operation(lambda: {"estudo":resource_store().create(data)})
+
+
+@app.post("/api/v3/sustentabilidade/eventos",status_code=201,dependencies=[Depends(require_integration_key)])
+def resource_event(data: ResourceEvent):
+    return resource_operation(lambda: {"evento":resource_store().event(data)})
+
+
+@app.get("/api/v3/sustentabilidade/resumo",dependencies=[Depends(require_integration_key)])
+def resource_overview():
+    return resource_operation(lambda: resource_store().overview())
+
+
+@app.get("/api/v3/sustentabilidade/detalhes",dependencies=[Depends(require_integration_key)])
+def resource_detail(codigo: Code):
+    return resource_operation(lambda: resource_store().detail(codigo))
+
+
+@app.get("/api/v3/sustentabilidade/indicadores",dependencies=[Depends(require_integration_key)])
+def resource_indicators(data_referencia: DateText):
+    try:
+        checked_date(data_referencia)
+    except ValueError:
+        raise HTTPException(422,"Invalid reference date")
+    return resource_operation(lambda: resource_store().indicators(data_referencia))
+
+
+@app.get("/api/v3/sustentabilidade/contexto",dependencies=[Depends(require_integration_key)])
+def resource_upstream(tipo: ResourceContextKind,codigo: Code):
+    return resource_operation(lambda: resource_context(tipo,codigo))
+
+
+@app.get("/sustentabilidade",response_class=HTMLResponse,include_in_schema=False)
+def resource_dashboard():
+    return HTMLResponse(Path(__file__).with_name("sustainability.html").read_text(encoding="utf-8"),
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})
