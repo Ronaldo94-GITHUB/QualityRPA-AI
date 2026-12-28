@@ -617,3 +617,23 @@ def inventory_dashboard():
                                  "Referrer-Policy": "no-referrer",
                                  "X-Frame-Options": "DENY",
                                  "Content-Security-Policy": DASHBOARD_CSP})
+
+
+# IND03: a read-only PCM snapshot; allocation never commits stock or orders.
+from app.maintenance_planning import MaintenancePlan, plan_maintenance
+
+@app.post("/api/v3/pcm/programar", dependencies=[Depends(require_integration_key)])
+def pcm_plan(data: MaintenancePlan):
+    try:
+        return plan_maintenance(data, inventory_store().list_materials())
+    except (sqlite3.Error, OSError):
+        raise HTTPException(503, "Inventory unavailable")
+
+@app.get("/pcm", response_class=HTMLResponse, include_in_schema=False)
+def pcm_dashboard():
+    return HTMLResponse(Path(__file__).with_name("pcm.html").read_text(encoding="utf-8"),
+                        headers={"Cache-Control": "no-store",
+                                 "X-Content-Type-Options": "nosniff",
+                                 "Referrer-Policy": "no-referrer",
+                                 "X-Frame-Options": "DENY",
+                                 "Content-Security-Policy": DASHBOARD_CSP})

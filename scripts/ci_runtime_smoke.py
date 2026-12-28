@@ -36,7 +36,7 @@ def request(base, path, *, key=None, payload=None):
 def verify(base, key):
     status, _, data = request(base, "/health")
     assert status == 200 and json.loads(data)["status"] == "online"
-    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque"):
+    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm"):
         status, headers, _ = request(base, path)
         headers = {k.lower(): v for k, v in headers.items()}
         assert status == 200 and headers.get("cache-control") == "no-store"
@@ -90,6 +90,25 @@ def verify(base, key):
     status, _, data = request(base, movements_url, key=key)
     assert status == 200 and len(json.loads(data)["movimentos"]) == 2
 
+    pcm = {"data_referencia":"2026-12-27","horizonte_dias":7,"tarefas":[
+        {"codigo":"DEMO-PM-1","equipamento":"DEMO-M1","tipo":"troca_filtro",
+         "prioridade":"alta","vencimento":"2026-12-27","duracao_minutos":60,
+         "materiais":[{"codigo":"DEMO-SMOKE","quantidade":6}]},
+        {"codigo":"DEMO-PM-2","equipamento":"DEMO-M2","tipo":"troca_filtro",
+         "prioridade":"normal","vencimento":"2026-12-28","duracao_minutos":60,
+         "materiais":[{"codigo":"DEMO-SMOKE","quantidade":6}]}]}
+    pcm_url="/api/v3/pcm/programar"
+    assert request(base,pcm_url,payload=pcm)[0] == 401
+    status,_,data=request(base,pcm_url,key=key,payload=pcm)
+    result=json.loads(data)
+    assert status == 200 and result["tarefas_com_pendencia"] == 1
+    assert result["necessidades"][0]["falta_total"] == 2
+    assert not result["reservas_reais_criadas"] and not result["acao_autorizada"]
+    status,_,data=request(base,materials_url,key=key)
+    assert status == 200 and json.loads(data)["materiais"][0]["disponivel"] == 10
+    status,_,data=request(base,movements_url,key=key)
+    assert status == 200 and len(json.loads(data)["movimentos"]) == 2
+
 
 def main():
     root = Path(__file__).resolve().parents[1]
@@ -141,6 +160,7 @@ def main():
                     proc.wait(timeout=10)
     print("LOOPBACK_RUNTIME_SMOKE=PASS")
     print("SYNTHETIC_INVENTORY_RUNTIME=PASS")
+    print("SYNTHETIC_PCM_RUNTIME=PASS")
     print("DATABASE_SCOPE=DISPOSABLE_SYNTHETIC")
     print("PRODUCTION_PROMOTION=BLOCKED")
 
