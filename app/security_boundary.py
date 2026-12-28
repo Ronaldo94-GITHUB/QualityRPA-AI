@@ -6,6 +6,12 @@ from starlette.responses import JSONResponse
 
 MAX_BODY_BYTES = 8 * 1024 * 1024  # Includes the existing base64 PNG request.
 DEFAULT_HOSTS = "localhost,127.0.0.1"
+PILOT_ROUTES = frozenset((
+    "/health", "/seguranca", "/api/v3/seguranca/login", "/api/v3/seguranca/perfil",
+    "/api/v3/seguranca/usuarios", "/api/v3/seguranca/auditoria",
+    "/api/v3/seguranca/logout", "/api/v3/seguranca/revogar-sessoes",
+))
+PILOT_MAX_BODY = 16 * 1024
 DASHBOARD_CSP = ("default-src 'none'; script-src 'unsafe-inline'; "
                  "style-src 'unsafe-inline'; connect-src 'self'; "
                  "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
@@ -35,6 +41,9 @@ class LocalSecurityBoundary:
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
+            if scope["type"] == "websocket" and os.getenv("QUALITYRPA_IDENTITY_MODE", "legacy_demo") != "legacy_demo":
+                await send({"type":"websocket.close","code":1008})
+                return
             await self.app(scope, receive, send)
             return
 
@@ -49,6 +58,10 @@ class LocalSecurityBoundary:
                 headers["X-Content-Type-Options"] = "nosniff"
                 headers["X-Frame-Options"] = "DENY"
                 headers["Referrer-Policy"] = "no-referrer"
+                if os.getenv("QUALITYRPA_IDENTITY_MODE") == "pilot":
+                    headers["Cross-Origin-Resource-Policy"] = "same-origin"
+                    headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+                    headers["X-Robots-Tag"] = "noindex, nofollow"
             await send(message)
 
         async def reject(status, detail):
@@ -59,10 +72,43 @@ class LocalSecurityBoundary:
         if not self._valid_host(header(b"host")):
             await reject(400, "Invalid host")
             return
-        if len(header(b"x-api-key")) > 1 or len(header(b"x-ai-session")) > 1:
+        mode = os.getenv("QUALITYRPA_IDENTITY_MODE", "legacy_demo")
+        if mode not in {"legacy_demo", "pilot"}:
+            await reject(503, "Invalid access mode")
+            return
+        if mode == "legacy_demo" and (scope["path"] == "/seguranca" or scope["path"].startswith("/api/v3/seguranca/")):
+            await reject(404, "Not found")
+            return
+        if mode == "pilot":
+            # Do not publish this HTTP-only pilot or give a tenant access to the
+            # globally scoped legacy business APIs. Reject proxy-forwarded and
+            # non-loopback traffic, and deny new routes until explicitly reviewed.
+            client = scope.get("client")
+            host = header(b"host")[0].decode("ascii").lower().partition(":")[0]
+            if (not client or client[0] not in {"127.0.0.1", "::1"} or host not in {"localhost","127.0.0.1"}
+                    or any(header(name) for name in (b"forwarded", b"x-forwarded-for", b"x-forwarded-host", b"x-forwarded-proto"))):
+                await reject(403, "Local pilot only")
+                return
+            if scope["path"] not in PILOT_ROUTES:
+                await reject(404, "Not found")
+                return
+            if scope.get("query_string"):
+                await reject(400, "Query parameters not permitted")
+                return
+            origins = header(b"origin")
+            expected_origin = b"http://" + header(b"host")[0].lower()
+            if origins and (len(origins) != 1 or origins[0].lower() != expected_origin):
+                await reject(403, "Cross-origin request denied")
+                return
+            if header(b"x-api-key"):
+                await reject(400, "Integration key not permitted in identity pilot")
+                return
+        if (len(header(b"x-api-key")) > 1 or len(header(b"x-ai-session")) > 1
+                or len(header(b"authorization")) > 1):
             await reject(400, "Ambiguous authentication headers")
             return
 
+        max_body = min(self.max_body, PILOT_MAX_BODY) if mode == "pilot" else self.max_body
         lengths = header(b"content-length")
         transfers = header(b"transfer-encoding")
         declared = None
@@ -75,7 +121,7 @@ class LocalSecurityBoundary:
                 await reject(400, "Invalid request length")
                 return
             declared = int(raw)
-            if declared > self.max_body:
+            if declared > max_body:
                 await reject(413, "Request too large")
                 return
 
@@ -91,7 +137,7 @@ class LocalSecurityBoundary:
                     await reject(400, "Invalid request")
                     return
                 chunk = message.get("body", b"")
-                if len(buffer) + len(chunk) > self.max_body:
+                if len(buffer) + len(chunk) > max_body:
                     await reject(413, "Request too large")
                     return
                 buffer.extend(chunk)

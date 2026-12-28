@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QualityRPA AI · Identidade</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf3f6;color:#183047;font:15px/1.5 system-ui,sans-serif}
+header{background:#172f47;color:white;padding:20px 24px;border-bottom:4px solid #319891}header h1{font-size:22px;margin:0}
+main{max-width:880px;margin:auto;padding:28px 20px}section{background:white;border:1px solid #d6e1e9;border-radius:12px;padding:24px;margin-bottom:20px}
+h2{margin:0 0 8px;font-size:22px}p{margin:0 0 15px;color:#40596d}label{display:grid;gap:5px;margin:14px 0;font-weight:600}
+input,button{font:inherit;border:1px solid #8296a8;border-radius:6px;padding:10px;min-height:44px;width:100%;color:#183047}
+button{background:#086773;color:white;border-color:#086773;cursor:pointer;font-weight:650}
+button.secondary{background:white;color:#086773}button:disabled{opacity:.55;cursor:wait}
+button:focus-visible,input:focus-visible{outline:3px solid #aa570d;outline-offset:3px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f2f6f8;padding:12px;border-radius:6px}
+.actions{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}.actions button{width:auto}.status{padding:11px;background:#e0f1ef;border-left:4px solid #08736d}[hidden]{display:none!important}
+@media(max-width:500px){main{padding:14px}section{padding:16px}.actions button{width:100%}}
+</style></head>
+<body><header><h1>QualityRPA AI · Segurança de acesso</h1></header><main>
+<section><h2>Piloto local de identidade</h2><p>Somente identidades sintéticas provisionadas pelo operador. As APIs industriais e a gestão de clientes reais permanecem bloqueadas.</p>
+<form id="login" autocomplete="off">
+<label>Empresa de demonstração<input id="tenant" type="text" maxlength="29" pattern="DEMO-[A-Z0-9][A-Z0-9\-]{0,23}" required placeholder="DEMO-EMPRESA"></label>
+<label>Usuário de demonstração<input id="user" type="text" maxlength="29" pattern="DEMO-[A-Z0-9][A-Z0-9\-]{0,23}" required placeholder="DEMO-USUARIO"></label>
+<label>Senha<input id="password" type="password" maxlength="128" autocomplete="off" required></label>
+<label>Código de uso único<input id="code" type="password" pattern="[a-f0-9]{32}" minlength="32" maxlength="32" autocomplete="off" required></label>
+<button id="enter" type="submit">Entrar no piloto</button>
+</form><p id="status" class="status" role="status" aria-live="polite">Acesso ainda não autenticado.</p>
+<div id="workspace" hidden>
+<h2>Minha identidade</h2><pre id="profile"></pre>
+<div class="actions"><button id="users" type="button" class="secondary" hidden>Usuários da empresa</button><button id="audit" type="button" class="secondary" hidden>Auditoria da empresa</button></div>
+<pre id="details" hidden></pre>
+<div class="actions"><button id="logout" type="button">Encerrar sessão</button><button id="revoke" class="secondary" type="button">Revogar minhas sessões</button></div>
+</div></section>
+<noscript><p>JavaScript é necessário para autenticação pela interface.</p></noscript>
+</main><script>
+"use strict";
+const $=id=>document.getElementById(id);
+let token=null,busy=false,epoch=0;
+const base="/api/v3/seguranca/";
+function status(message){$("status").textContent=message;}
+function busyState(value){busy=value;for(const id of ["enter","users","audit","logout","revoke"])$(id).disabled=value;}
+function clear(){epoch++;token=null;$("workspace").hidden=true;$("login").hidden=false;$("profile").textContent="";$("details").textContent="";$("details").hidden=true;$("users").hidden=true;$("audit").hidden=true;$("password").value="";$("code").value="";}
+async function api(path,method="GET",payload=null){
+  const headers={};if(token)headers.Authorization="Bearer "+token;if(payload)headers["Content-Type"]="application/json";
+  const response=await fetch(base+path,{method,headers,body:payload?JSON.stringify(payload):null,cache:"no-store",credentials:"omit",redirect:"error"});
+  if(!response.ok)throw new Error(String(response.status));
+  return response.json();
+}
+$("login").addEventListener("submit",async event=>{
+  event.preventDefault();if(busy)return;
+  const payload={empresa_demo:$("tenant").value,usuario_demo:$("user").value,senha:$("password").value,codigo_unico:$("code").value};
+  clear();const current=epoch;busyState(true);
+  try{
+    const response=await api("login","POST",payload);
+    if(current!==epoch)return;
+    if(typeof response.access_token!=="string"||response.acesso_dados_operacionais!==false)throw Error("invalid");
+    token=response.access_token;
+    const profile=await api("perfil");
+    if(current!==epoch)return;
+    if(profile.acesso_dados_operacionais!==false)throw Error("invalid");
+    $("profile").textContent=JSON.stringify(profile,null,2);
+    $("users").hidden=!profile.permissoes.includes("usuarios.listar");
+    $("audit").hidden=!profile.permissoes.includes("auditoria.listar");
+    $("login").hidden=true;$("workspace").hidden=false;
+    status("Sessão local autenticada. Nenhum acesso operacional concedido.");
+  }catch(error){if(current===epoch){clear();status(error.message==="429"?"Limite temporário atingido. Aguarde antes de tentar novamente.":"Não foi possível autenticar. Verifique suas credenciais e o ambiente.");}}
+  finally{payload.senha="";payload.codigo_unico="";busyState(false);}
+});
+async function read(part){
+  if(busy||!token)return;const current=epoch;busyState(true);$("details").textContent="";$("details").hidden=true;
+  try{const data=await api(part);if(current!==epoch)return;$("details").textContent=JSON.stringify(data,null,2);$("details").hidden=false;status("Consulta autorizada na própria empresa.");}
+  catch(error){if(current===epoch){if(error.message==="401")clear();status("Consulta negada ou indisponível.");}}
+  finally{busyState(false);}
+}
+$("users").addEventListener("click",()=>read("usuarios"));
+$("audit").addEventListener("click",()=>read("auditoria"));
+async function leave(part){
+  if(busy||!token)return;busyState(true);
+  try{await api(part,"POST");clear();status("Sessão revogada pelo servidor.");}
+  catch(error){clear();status("Credencial removida deste painel. Revogação no servidor não confirmada.");}
+  finally{busyState(false);}
+}
+$("logout").addEventListener("click",()=>leave("logout"));
+$("revoke").addEventListener("click",()=>leave("revogar-sessoes"));
+window.addEventListener("pagehide",()=>{clear();busyState(false);});
+window.addEventListener("pageshow",event=>{if(event.persisted){clear();busyState(false);status("Autentique-se novamente.");}});
+</script></body></html>

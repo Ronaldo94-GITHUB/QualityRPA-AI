@@ -14,6 +14,9 @@ app = FastAPI(
 
 app.add_middleware(LocalSecurityBoundary)
 
+from app.identity_http import install as install_identity_routes
+install_identity_routes(app)
+
 
 @app.exception_handler(RequestValidationError)
 async def safe_validation_error(request: Request, exc: RequestValidationError):

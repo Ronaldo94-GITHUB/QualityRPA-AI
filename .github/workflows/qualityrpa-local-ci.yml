@@ -60,6 +60,10 @@ jobs:
       - name: Real loopback runtime smoke test
         run: |
           "${{ matrix.python }}" scripts/ci_runtime_smoke.py
+      - name: IND22 isolated identity loopback
+        if: github.ref == 'refs/heads/development/qualityrpa-v3'
+        run: |
+          "${{ matrix.python }}" scripts/ci_identity_smoke.py
       - name: Dependency and Git secret audit (Windows)
         if: matrix.os == 'windows-2025'
         run: |

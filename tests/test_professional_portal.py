@@ -41,7 +41,7 @@ class PortalTests(unittest.TestCase):
         # Compare against all existing HTML routes, not merely a hardcoded count.
         actual = {route.path for route in app.routes
                   if getattr(getattr(route, "response_class", None), "__name__", None) == "HTMLResponse"}
-        self.assertEqual(set(MODULE_PATHS), actual - {"/central"})
+        self.assertEqual(set(MODULE_PATHS), actual - {"/central", "/seguranca"})
         self.assertEqual(len(set(MODULE_PATHS)), len(MODULE_PATHS))
         self.assertEqual(len(GROUPS), 6)
 
@@ -77,7 +77,7 @@ class PortalTests(unittest.TestCase):
 
     def test_return_link_does_not_modify_original_templates(self):
         for file in Path("app").glob("*.html"):
-            if file.name == "portal.html":
+            if file.name in {"portal.html", "identity.html"}:
                 continue
             with self.subTest(file=file.name):
                 original = file.read_text(encoding="utf-8")
