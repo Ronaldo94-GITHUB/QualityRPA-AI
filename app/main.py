@@ -564,7 +564,7 @@ def inventory_store():
     if not path:
         raise HTTPException(503, "Inventory disabled")
     resolved = Path(path).resolve()
-    for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH", "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_ASSETS_PATH", "QUALITYRPA_WORK_ORDERS_PATH", "QUALITYRPA_PURCHASING_PATH"):
+    for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH", "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_ASSETS_PATH", "QUALITYRPA_WORK_ORDERS_PATH", "QUALITYRPA_PURCHASING_PATH", "QUALITYRPA_NC_PATH"):
         other = os.getenv(variable)
         if other and resolved == Path(other).resolve():
             raise HTTPException(503, "Inventory path must be separate")
@@ -651,7 +651,7 @@ def asset_store():
         raise HTTPException(503, "Assets disabled")
     resolved = Path(path).resolve()
     for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH",
-                     "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_INVENTORY_PATH", "QUALITYRPA_WORK_ORDERS_PATH", "QUALITYRPA_PURCHASING_PATH"):
+                     "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_INVENTORY_PATH", "QUALITYRPA_WORK_ORDERS_PATH", "QUALITYRPA_PURCHASING_PATH", "QUALITYRPA_NC_PATH"):
         other = os.getenv(variable)
         if other and resolved == Path(other).resolve():
             raise HTTPException(503, "Asset path must be separate")
@@ -718,7 +718,7 @@ def work_order_store():
         raise HTTPException(503, "Work orders disabled")
     resolved = Path(path).resolve()
     for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH",
-                     "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_INVENTORY_PATH", "QUALITYRPA_ASSETS_PATH", "QUALITYRPA_PURCHASING_PATH"):
+                     "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_INVENTORY_PATH", "QUALITYRPA_ASSETS_PATH", "QUALITYRPA_PURCHASING_PATH", "QUALITYRPA_NC_PATH"):
         other = os.getenv(variable)
         if other and resolved == Path(other).resolve():
             raise HTTPException(503, "Work order path must be separate")
@@ -777,7 +777,7 @@ def purchasing_store():
         raise HTTPException(503, "Purchasing disabled")
     resolved = Path(path).resolve()
     for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH", "QUALITYRPA_AI_AUDIT_PATH",
-                     "QUALITYRPA_INVENTORY_PATH", "QUALITYRPA_ASSETS_PATH", "QUALITYRPA_WORK_ORDERS_PATH"):
+                     "QUALITYRPA_INVENTORY_PATH", "QUALITYRPA_ASSETS_PATH", "QUALITYRPA_WORK_ORDERS_PATH", "QUALITYRPA_NC_PATH"):
         other = os.getenv(variable)
         if other and resolved == Path(other).resolve():
             raise HTTPException(503, "Purchasing path must be separate")
@@ -846,6 +846,103 @@ def purchasing_history(codigo: Code | None = None, before: int | None = Query(No
 @app.get("/compras", response_class=HTMLResponse, include_in_schema=False)
 def purchasing_dashboard():
     return HTMLResponse(Path(__file__).with_name("purchasing.html").read_text(encoding="utf-8"),
+                        headers={"Cache-Control":"no-store", "X-Content-Type-Options":"nosniff",
+                                 "Referrer-Policy":"no-referrer", "X-Frame-Options":"DENY",
+                                 "Content-Security-Policy":DASHBOARD_CSP})
+
+
+# IND07: synthetic SGQ and CAPA. No operational authorization or automatic causal confirmation.
+from app.nonconformities import (
+    NCStore, NCRegister, Investigation, ActionCreate, ActionComplete, NCTransition,
+    Status as NCStatus, Cycle as NCCycle, NCConflict, NCMissing, method_view,
+)
+from app.maintenance_planning import DateText, checked_date
+
+
+def nc_store():
+    path = os.getenv("QUALITYRPA_NC_PATH")
+    if not path:
+        raise HTTPException(503, "SGQ disabled")
+    resolved = Path(path).resolve()
+    for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH", "QUALITYRPA_AI_AUDIT_PATH",
+                     "QUALITYRPA_INVENTORY_PATH", "QUALITYRPA_ASSETS_PATH", "QUALITYRPA_WORK_ORDERS_PATH",
+                     "QUALITYRPA_PURCHASING_PATH"):
+        other = os.getenv(variable)
+        if other and resolved == Path(other).resolve():
+            raise HTTPException(503, "SGQ path must be separate")
+    return NCStore(resolved)
+
+
+def nc_operation(operation):
+    try:
+        return inventory_response(**operation(), execucao_operacional=False,
+                                  evidencia_verificada_externamente=False, conformidade_certificada=False)
+    except NCConflict:
+        raise HTTPException(409, "NC, action, review or cycle conflict")
+    except NCMissing:
+        raise HTTPException(404, "NC, action or cycle not registered")
+    except (sqlite3.Error, OSError):
+        raise HTTPException(503, "SGQ unavailable")
+
+
+@app.post("/api/v3/nc", status_code=201, dependencies=[Depends(require_integration_key)])
+def nc_register(data: NCRegister):
+    return nc_operation(lambda: {"registro":nc_store().register(data)})
+
+
+@app.get("/api/v3/nc", dependencies=[Depends(require_integration_key)])
+def nc_list(status: NCStatus | None = None):
+    return nc_operation(lambda: {"registros":nc_store().list_records(status)})
+
+
+@app.post("/api/v3/nc/investigacoes", status_code=201, dependencies=[Depends(require_integration_key)])
+def nc_investigate(data: Investigation):
+    return nc_operation(lambda: {"evento":nc_store().investigate(data)})
+
+
+@app.post("/api/v3/nc/acoes", status_code=201, dependencies=[Depends(require_integration_key)])
+def nc_action_create(data: ActionCreate):
+    return nc_operation(lambda: {"evento":nc_store().create_action(data)})
+
+
+@app.post("/api/v3/nc/acoes/conclusoes", status_code=201, dependencies=[Depends(require_integration_key)])
+def nc_action_complete(data: ActionComplete):
+    return nc_operation(lambda: {"evento":nc_store().complete_action(data)})
+
+
+@app.post("/api/v3/nc/transicoes", status_code=201, dependencies=[Depends(require_integration_key)])
+def nc_transition(data: NCTransition):
+    return nc_operation(lambda: {"evento":nc_store().transition(data)})
+
+
+@app.get("/api/v3/nc/detalhes", dependencies=[Depends(require_integration_key)])
+def nc_details(codigo: Code, ciclo: NCCycle | None = None):
+    return nc_operation(lambda: nc_store().details(codigo,ciclo))
+
+
+@app.get("/api/v3/nc/ferramentas", dependencies=[Depends(require_integration_key)])
+def nc_methods(codigo: Code, ciclo: NCCycle | None = None):
+    return nc_operation(lambda: method_view(nc_store().details(codigo,ciclo)))
+
+
+@app.get("/api/v3/nc/historico", dependencies=[Depends(require_integration_key)])
+def nc_history(codigo: Code | None = None, before: int | None = Query(None, ge=1, le=9223372036854775807),
+               limit: int = Query(100, ge=1, le=100)):
+    return nc_operation(lambda: nc_store().history(codigo,before,limit))
+
+
+@app.get("/api/v3/nc/indicadores", dependencies=[Depends(require_integration_key)])
+def nc_indicators(data_referencia: DateText):
+    try:
+        checked_date(data_referencia)
+    except ValueError:
+        raise HTTPException(422, "Invalid reference date")
+    return nc_operation(lambda: nc_store().indicators(data_referencia))
+
+
+@app.get("/nao-conformidades", response_class=HTMLResponse, include_in_schema=False)
+def nc_dashboard():
+    return HTMLResponse(Path(__file__).with_name("nonconformities.html").read_text(encoding="utf-8"),
                         headers={"Cache-Control":"no-store", "X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer", "X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})

@@ -36,7 +36,7 @@ def request(base, path, *, key=None, payload=None):
 def verify(base, key):
     status, _, data = request(base, "/health")
     assert status == 200 and json.loads(data)["status"] == "online"
-    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras"):
+    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras", "/nao-conformidades"):
         status, headers, _ = request(base, path)
         headers = {k.lower(): v for k, v in headers.items()}
         assert status == 200 and headers.get("cache-control") == "no-store"
@@ -214,6 +214,56 @@ def verify(base, key):
     assert request(base,orders_url,key=key)[2] == orders_before
 
 
+    # IND07: complete synthetic CAPA over real loopback HTTP.
+    nc_url="/api/v3/nc"
+    purchases_before=request(base,purchase_url,key=key)[2]
+    stock_before=request(base,materials_url,key=key)[2]
+    nc={"codigo":"DEMO-NC-1","setor":"DEMO-SETOR","processo":"DEMO-PROCESSO","origem":"producao",
+        "severidade":"alta","ocorrencia_demo":"DEMO-DEFEITO","reportante_demo":"DEMO-REPORTANTE",
+        "data_deteccao":"2026-12-27","prazo":"2027-01-31","amostra_inicial":100,"nao_conformes_inicial":10,"meta_ppm":20000}
+    assert request(base,nc_url,payload=nc)[0] == 401
+    status,_,data=request(base,nc_url,key=key,payload=nc)
+    assert status == 201 and json.loads(data)["registro"]["status"] == "aberta"
+    assert request(base,nc_url,key=key,payload=nc)[2] == data
+
+    def common(who):
+        return {"operacao_id":uuid4().hex,"codigo":"DEMO-NC-1","ciclo":1,"responsavel_demo":who,"confirma_simulacao":True}
+
+    investigation={**common("DEMO-INVESTIGADOR"),"metodo":"ishikawa","categoria_causa":"metodo",
+        "causa_demo":"DEMO-CAUSA","evidencia_demo":"DEMO-EVIDENCIA","referencias_demo":["DEMO-REF"],"data_investigacao":"2026-12-28"}
+    status,_,data=request(base,nc_url+"/investigacoes",key=key,payload=investigation)
+    assert status == 201 and json.loads(data)["evento"]["estado_novo"] == "plano_acao"
+    assert request(base,nc_url+"/investigacoes",key=key,payload=investigation)[2] == data
+    for kind in ("corretiva","preventiva"):
+        plan={**common("DEMO-PLANEJADOR"),"acao_codigo":"DEMO-"+kind.upper(),"tipo":kind,
+            "o_que_demo":"DEMO-OQUE","por_que_demo":"DEMO-PORQUE","onde_demo":"DEMO-ONDE","como_demo":"DEMO-COMO",
+            "quem_demo":"DEMO-EXECUTOR","prazo":"2027-01-10","custo_estimado_centavos":0}
+        assert request(base,nc_url+"/acoes",key=key,payload=plan)[0] == 201
+
+    def review(action,expected,who,**extra):
+        return request(base,nc_url+"/transicoes",key=key,payload={**common(who),"estado_esperado":expected,
+            "acao":action,"evidencia_demo":"DEMO-DECISAO","data_decisao":"2026-12-28",**extra})
+
+    assert review("aprovar_plano","plano_acao","DEMO-REVISOR")[0] == 201
+    assert review("enviar_verificacao","em_execucao","DEMO-REVISOR")[0] == 409
+    for kind in ("corretiva","preventiva"):
+        completion={**common("DEMO-EXECUTOR"),"acao_codigo":"DEMO-"+kind.upper(),"evidencia_demo":"DEMO-ACAO-EVID",
+                    "data_conclusao":"2026-12-28"}
+        assert request(base,nc_url+"/acoes/conclusoes",key=key,payload=completion)[0] == 201
+    assert review("enviar_verificacao","em_execucao","DEMO-REVISOR")[0] == 201
+    assert review("verificar","verificacao","DEMO-EXECUTOR",amostra=100,nao_conformes=1)[0] == 409
+    status,_,data=review("verificar","verificacao","DEMO-VERIFICADOR",amostra=100,nao_conformes=1)
+    result=json.loads(data)
+    assert status == 201 and result["evento"]["estado_novo"] == "encerrada"
+    assert all(not result[k] for k in ("acao_autorizada","execucao_operacional","conformidade_certificada"))
+    status,_,data=request(base,nc_url+"/ferramentas?codigo=DEMO-NC-1",key=key)
+    assert status == 200 and len(json.loads(data)["planos_5w2h"]) == 2
+    status,_,data=request(base,nc_url+"/indicadores?data_referencia=2027-02-01",key=key)
+    assert status == 200 and json.loads(data)["verificacoes_eficazes"] == 1
+    assert request(base,purchase_url,key=key)[2] == purchases_before
+    assert request(base,materials_url,key=key)[2] == stock_before
+
+
 def main():
     root = Path(__file__).resolve().parents[1]
     key = secrets.token_urlsafe(48)
@@ -235,6 +285,7 @@ def main():
             "QUALITYRPA_ASSETS_PATH": str(data / "assets.sqlite"),
             "QUALITYRPA_WORK_ORDERS_PATH": str(data / "orders.sqlite"),
             "QUALITYRPA_PURCHASING_PATH": str(data / "purchases.sqlite"),
+            "QUALITYRPA_NC_PATH": str(data / "nc.sqlite"),
             "QUALITYRPA_AI_AUDIT_PATH": str(data / "audit.sqlite"),
         })
         base = f"http://127.0.0.1:{port}"
@@ -271,6 +322,7 @@ def main():
     print("SYNTHETIC_ASSETS_RUNTIME=PASS")
     print("SYNTHETIC_WORK_ORDERS_RUNTIME=PASS")
     print("SYNTHETIC_PURCHASING_RUNTIME=PASS")
+    print("SYNTHETIC_NC_RUNTIME=PASS")
     print("DATABASE_SCOPE=DISPOSABLE_SYNTHETIC")
     print("PRODUCTION_PROMOTION=BLOCKED")
 
