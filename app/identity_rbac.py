@@ -15,25 +15,27 @@ MAX_PER_TENANT = 500
 MAX_RESULT = 100
 
 
+def _configure_rbac(db, master):
+    _configure_mfa(db,master)
+    db.execute("""CREATE TABLE module_grants (
+        tenant TEXT NOT NULL, username TEXT NOT NULL, module TEXT NOT NULL,
+        PRIMARY KEY (tenant,username,module),
+        FOREIGN KEY (tenant,username) REFERENCES identities(tenant,username))""")
+    db.execute("""CREATE TABLE synthetic_records (
+        tenant TEXT NOT NULL, module TEXT NOT NULL, record_id TEXT NOT NULL,
+        owner TEXT NOT NULL, reviewer TEXT, state TEXT NOT NULL
+            CHECK(state IN ('rascunho','enviado','validado_demo','rejeitado_demo')),
+        created INTEGER NOT NULL, updated INTEGER NOT NULL,
+        PRIMARY KEY (tenant,module,record_id),
+        FOREIGN KEY (tenant,owner) REFERENCES identities(tenant,username),
+        FOREIGN KEY (tenant,reviewer) REFERENCES identities(tenant,username),
+        CHECK(reviewer IS NULL OR reviewer<>owner))""")
+    db.execute("CREATE INDEX synthetic_records_scope ON synthetic_records(tenant,module,updated,record_id)")
+
+
 def initialize_rbac(path, master):
     _master_ok(master)
-    def configure(db):
-        _configure_mfa(db,master)
-        db.execute("""CREATE TABLE module_grants (
-            tenant TEXT NOT NULL, username TEXT NOT NULL, module TEXT NOT NULL,
-            PRIMARY KEY (tenant,username,module),
-            FOREIGN KEY (tenant,username) REFERENCES identities(tenant,username))""")
-        db.execute("""CREATE TABLE synthetic_records (
-            tenant TEXT NOT NULL, module TEXT NOT NULL, record_id TEXT NOT NULL,
-            owner TEXT NOT NULL, reviewer TEXT, state TEXT NOT NULL
-                CHECK(state IN ('rascunho','enviado','validado_demo','rejeitado_demo')),
-            created INTEGER NOT NULL, updated INTEGER NOT NULL,
-            PRIMARY KEY (tenant,module,record_id),
-            FOREIGN KEY (tenant,owner) REFERENCES identities(tenant,username),
-            FOREIGN KEY (tenant,reviewer) REFERENCES identities(tenant,username),
-            CHECK(reviewer IS NULL OR reviewer<>owner))""")
-        db.execute("CREATE INDEX synthetic_records_scope ON synthetic_records(tenant,module,updated,record_id)")
-    _initialize(path,RBAC_SCHEMA,configure)
+    _initialize(path,RBAC_SCHEMA,lambda db: _configure_rbac(db,master))
 
 
 def _scope(role,modules):
@@ -69,6 +71,7 @@ class RBACStore(MFAStore):
         _validate_demo(user)
         modules=_scope(role,modules)
         with self._transaction() as db:
+            self._assert_active_tenant(db,tenant)
             if db.execute("""UPDATE identities SET role=?,generation=generation+1
                           WHERE tenant=? AND username=? AND active=1""",
                           (role,tenant,user)).rowcount!=1:

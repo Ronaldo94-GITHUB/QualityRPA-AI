@@ -10,6 +10,7 @@ from app.identity import IdentityError,configured_path
 from app.identity_mfa import create_master_file,load_master
 from app.identity_rbac import RBACStore,initialize_rbac
 from app.rbac_policy import MODULES,RBAC_ROLES
+from app.identity_zero_trust import ZeroTrustStore,initialize_zero_trust
 from scripts.mfa_operator import show_enrolment
 
 
@@ -25,9 +26,16 @@ def main():
         if action in {"provision","scope"}:
             cmd.add_argument("role",choices=tuple(RBAC_ROLES))
             cmd.add_argument("--module",action="append",choices=tuple(MODULES),default=[])
+    lifecycle={"register-tenant","suspend-tenant","resume-tenant","retire-tenant"}
+    for action in sorted(lifecycle):
+        sub.add_parser(action).add_argument("tenant")
     args=parser.parse_args()
-    if os.environ.get("QUALITYRPA_IDENTITY_MODE")!="rbac_pilot":
-        parser.error("Use explicit rbac_pilot mode with a new isolated synthetic database and key")
+    mode=os.environ.get("QUALITYRPA_IDENTITY_MODE")
+    if mode not in {"rbac_pilot","zero_trust_pilot"}:
+        parser.error("Use explicit rbac_pilot or zero_trust_pilot mode with a new isolated synthetic database and key")
+    if args.action in lifecycle and mode!="zero_trust_pilot":
+        parser.error("Tenant lifecycle requires zero_trust_pilot")
+    zero_trust=mode=="zero_trust_pilot"
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         parser.error("Interactive input/output required")
     try:
@@ -38,10 +46,21 @@ def main():
         path=configured_path()
         master=load_master()
         if args.action=="init":
-            initialize_rbac(path,master)
+            (initialize_zero_trust if zero_trust else initialize_rbac)(path,master)
             print("RBAC_DB_INITIALIZED")
             return
-        store=RBACStore(path,master)
+        store=(ZeroTrustStore if zero_trust else RBACStore)(path,master)
+        if args.action=="register-tenant":
+            store.register_tenant(args.tenant)
+            print("TENANT_REGISTERED")
+            return
+        if args.action in lifecycle:
+            target={"suspend-tenant":"suspended","resume-tenant":"active","retire-tenant":"retired"}[args.action]
+            if target=="retired" and input("Permanent retirement. Confirm synthetic tenant ID: ")!=args.tenant:
+                parser.error("Retirement cancelled")
+            store.transition_tenant(args.tenant,target)
+            print("TENANT_TRANSITION_SESSIONS_REVOKED")
+            return
         if args.action=="scope":
             store.set_scope(args.tenant,args.user,args.role,args.module)
             print("RBAC_SCOPE_REPLACED_SESSIONS_REVOKED")

@@ -156,6 +156,10 @@ class MFAStore(IdentityStore):
     def provision(self, tenant, user, role, password):
         return self._provision(tenant,user,role,password)
 
+    def _assert_active_tenant(self, db, tenant):
+        # Earlier synthetic pilots have no explicit tenant registry.
+        pass
+
     def _provision(self, tenant, user, role, password, configure=None):
         _validate_demo(tenant)
         _validate_demo(user)
@@ -165,6 +169,7 @@ class MFAStore(IdentityStore):
         hashed = _derive(validate_password(password),salt)
         codes = _code_set()
         with self._transaction() as db:
+            self._assert_active_tenant(db, tenant)
             if db.execute("SELECT COUNT(*) FROM identities").fetchone()[0] >= MAX_USERS:
                 raise Limited()
             if db.execute("SELECT 1 FROM identities WHERE tenant=? AND username=?",(tenant,user)).fetchone():

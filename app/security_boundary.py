@@ -64,7 +64,7 @@ class LocalSecurityBoundary:
                 headers["X-Content-Type-Options"] = "nosniff"
                 headers["X-Frame-Options"] = "DENY"
                 headers["Referrer-Policy"] = "no-referrer"
-                if os.getenv("QUALITYRPA_IDENTITY_MODE") in {"pilot", "mfa_pilot", "rbac_pilot"}:
+                if os.getenv("QUALITYRPA_IDENTITY_MODE") in {"pilot", "mfa_pilot", "rbac_pilot", "zero_trust_pilot"}:
                     headers["Cross-Origin-Resource-Policy"] = "same-origin"
                     headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
                     headers["X-Robots-Tag"] = "noindex, nofollow"
@@ -79,14 +79,14 @@ class LocalSecurityBoundary:
             await reject(400, "Invalid host")
             return
         mode = os.getenv("QUALITYRPA_IDENTITY_MODE", "legacy_demo")
-        if mode not in {"legacy_demo", "pilot", "mfa_pilot", "rbac_pilot"}:
+        if mode not in {"legacy_demo", "pilot", "mfa_pilot", "rbac_pilot", "zero_trust_pilot"}:
             await reject(503, "Invalid access mode")
             return
         path = scope.get("path", "")
         if mode == "legacy_demo" and (path == "/seguranca" or path.startswith("/api/v3/seguranca/")):
             await reject(404, "Not found")
             return
-        if mode in {"pilot", "mfa_pilot", "rbac_pilot"}:
+        if mode in {"pilot", "mfa_pilot", "rbac_pilot", "zero_trust_pilot"}:
             # Do not publish this HTTP-only pilot or give a tenant access to the
             # globally scoped legacy business APIs. Reject proxy-forwarded and
             # non-loopback traffic, and deny new routes until explicitly reviewed.
@@ -96,8 +96,15 @@ class LocalSecurityBoundary:
                     or any(header(name) for name in (b"forwarded", b"x-forwarded-for", b"x-forwarded-host", b"x-forwarded-proto"))):
                 await reject(403, "Local pilot only")
                 return
-            if path not in (RBAC_ROUTES if mode == "rbac_pilot" else PILOT_ROUTES):
+            if path not in (RBAC_ROUTES if mode in {"rbac_pilot","zero_trust_pilot"} else PILOT_ROUTES):
                 await reject(404, "Not found")
+                return
+            if mode == "zero_trust_pilot" and any(
+                    key.lower().startswith(b"x-forwarded-") or key.lower() in {
+                        b"x-tenant-id", b"x-tenant", b"x-company-id", b"x-user-id",
+                        b"x-role", b"x-authenticated-user", b"x-real-ip", b"cookie"}
+                    for key,_ in raw_headers):
+                await reject(400, "Untrusted identity context")
                 return
             if scope.get("query_string"):
                 await reject(400, "Query parameters not permitted")
@@ -115,7 +122,7 @@ class LocalSecurityBoundary:
             await reject(400, "Ambiguous authentication headers")
             return
 
-        max_body = min(self.max_body, PILOT_MAX_BODY) if mode in {"pilot", "mfa_pilot", "rbac_pilot"} else self.max_body
+        max_body = min(self.max_body, PILOT_MAX_BODY) if mode in {"pilot", "mfa_pilot", "rbac_pilot", "zero_trust_pilot"} else self.max_body
         lengths = header(b"content-length")
         transfers = header(b"transfer-encoding")
         declared = None

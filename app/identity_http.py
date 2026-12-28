@@ -10,6 +10,7 @@ from app.identity import (IdentityStore, configured_path, Denied, Forbidden,
                           Limited, Unavailable)
 from app.identity_mfa import MFAStore, configured_mfa_store
 from app.identity_rbac import RBACStore, configured_rbac_store
+from app.identity_zero_trust import configured_zero_trust_store
 from app.security_boundary import DASHBOARD_CSP
 
 PREFIX = "/api/v3/seguranca"
@@ -26,6 +27,8 @@ class Login(BaseModel):
 
 def _store():
     mode = os.environ.get("QUALITYRPA_IDENTITY_MODE")
+    if mode == "zero_trust_pilot":
+        return configured_zero_trust_store()
     if mode == "rbac_pilot":
         return configured_rbac_store()
     if mode == "mfa_pilot":
@@ -60,10 +63,10 @@ def _bearer(request):
 
 def access_page():
     mode = os.environ.get("QUALITYRPA_IDENTITY_MODE")
-    if mode not in {"pilot", "mfa_pilot", "rbac_pilot"}:
+    if mode not in {"pilot", "mfa_pilot", "rbac_pilot", "zero_trust_pilot"}:
         raise HTTPException(404,"Not found")
     html = Path(__file__).with_name("identity.html").read_text(encoding="utf-8")
-    if mode in {"mfa_pilot","rbac_pilot"}:
+    if mode in {"mfa_pilot","rbac_pilot","zero_trust_pilot"}:
         html = html.replace('data-factor="codigo_unico"', 'data-factor="codigo_totp"')
         html = html.replace('Código de uso único', 'Código do aplicativo autenticador (6 dígitos)')
         html = html.replace('pattern="[a-f0-9]{32}" minlength="32" maxlength="32"',
