@@ -36,7 +36,7 @@ def request(base, path, *, key=None, payload=None):
 def verify(base, key):
     status, _, data = request(base, "/health")
     assert status == 200 and json.loads(data)["status"] == "online"
-    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras", "/nao-conformidades", "/auditorias-qualidade", "/processos-administrativos", "/gestao-empresarial", "/projetos-melhoria"):
+    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras", "/nao-conformidades", "/auditorias-qualidade", "/processos-administrativos", "/gestao-empresarial", "/projetos-melhoria", "/engenharia-processos"):
         status, headers, _ = request(base, path)
         headers = {k.lower(): v for k, v in headers.items()}
         assert status == 200 and headers.get("cache-control") == "no-store"
@@ -377,6 +377,39 @@ def verify(base, key):
     status,_,data=request(base,projects+"/detalhes?codigo=DEMO-PROJ-1",key=key)
     assert status==200 and json.loads(data)["projeto"]["resultado"]["ganho_direcional"]==25
 
+    # IND12: synthetic serial-flow VSM preview, immutable revision and segregated review.
+    engineering="/api/v3/engenharia-processos"
+    def stage(code,cycle,wait):
+        return {"codigo":code,"responsavel_demo":"DEMO-OPERADOR","ciclo_seg":cycle,
+                "espera_seg":wait,"postos_paralelos":1,"agrega_valor":True}
+    mapping={"codigo":"DEMO-MAPA","revisao":1,"setor":"DEMO-PROD","responsavel_demo":"DEMO-GESTOR",
+             "sipoc":{"fornecedores":["DEMO-FORN"],"entradas":["DEMO-MAT"],
+                      "saidas":["DEMO-PRODUTO"],"clientes":["DEMO-CLIENTE"]},
+             "tempo_liquido_turno_seg":28800,"demanda_turno":240,
+             "as_is":[stage("DEMO-CORTE",150,240),stage("DEMO-MONTAGEM",100,60)],
+             "to_be":[stage("DEMO-CORTE",110,60),stage("DEMO-MONTAGEM",90,30)],"confirma_simulacao":True}
+    assert request(base,engineering+"/simular",payload=mapping)[0]==401
+    status,_,data=request(base,engineering+"/simular",key=key,payload=mapping)
+    comparison=json.loads(data)["analise"]
+    assert status==200 and comparison["reducao_lead_time_seg"]==260
+    assert comparison["as_is"]["capacidade_teorica_turno_un"]==192
+    assert comparison["to_be"]["capacidade_teorica_turno_un"]==261
+    assert request(base,engineering,key=key,payload=mapping)[0]==201
+    def map_event(action,state,actor):
+        return {"operacao_id":uuid4().hex,"codigo":"DEMO-MAPA","revisao":1,
+                "estado_esperado":state,"acao":action,"ator_demo":actor,
+                "evidencia_demo":"DEMO-EVID","confirma_simulacao":True}
+    submit=map_event("enviar_revisao","rascunho","DEMO-GESTOR")
+    status,_,data=request(base,engineering+"/decisoes",key=key,payload=submit)
+    assert status==201 and request(base,engineering+"/decisoes",key=key,payload=submit)[2]==data
+    assert request(base,engineering+"/decisoes",key=key,payload=map_event("aprovar","em_revisao","DEMO-OPERADOR"))[0]==409
+    status,_,data=request(base,engineering+"/decisoes",key=key,payload=map_event("aprovar","em_revisao","DEMO-REV"))
+    result=json.loads(data)
+    assert status==201 and result["evento"]["estado_novo"]=="aprovado"
+    assert not result["execucao_operacional"] and not result["identidades_verificadas"]
+    status,_,data=request(base,engineering+"/detalhes?codigo=DEMO-MAPA&revisao=1",key=key)
+    assert status==200 and json.loads(data)["mapa"]["analise"]==comparison
+
     # Executive consolidation uses only existing synthetic ledgers, no writes.
     capture={"kind":"production","sector":"DEMO-PRODUCAO","equipment":"DEMO-M1",
              "result":{"oee_pct":81.25,"units_per_running_hour":57.14},"capture_id":"executive-demo"}
@@ -386,7 +419,7 @@ def verify(base, key):
     assert request(base,executive+"/resumo"+query)[0] == 401
     status,_,data=request(base,executive+"/resumo"+query,key=key)
     result=json.loads(data)
-    assert status == 200 and result["fontes_disponiveis"] == 10
+    assert status == 200 and result["fontes_disponiveis"] == 11
     assert result["somente_leitura"] and not result["execucao_operacional"]
     assert not result["acao_autorizada"] and not result["leitura_atomica_global"]
     modules=result["modulos"]
@@ -398,6 +431,7 @@ def verify(base, key):
     assert modules["sgq"]["indicadores"]["encerradas"] == 1
     assert modules["administrativo"]["indicadores"]["sla_pct"] == 100
     assert modules["projetos"]["indicadores"]["metas_atingidas_pct"] == 100
+    assert modules["engenharia"]["indicadores"]["mapas_aprovados"] == 1
     assert modules["industrial"]["indicadores"]["ultimo_oee_pct"] == 81.25
     assert modules["automacao"]["indicadores"]["aprovados"] == 1
     assert result["metas"][1]["status"] == "atingida"
@@ -432,6 +466,7 @@ def main():
             "QUALITYRPA_SGQ_AUDIT_PATH": str(data / "sgq-audit.sqlite"),
             "QUALITYRPA_ADMIN_PATH": str(data / "admin.sqlite"),
             "QUALITYRPA_PROJECTS_PATH": str(data / "projects.sqlite"),
+            "QUALITYRPA_ENGINEERING_PATH": str(data / "engineering.sqlite"),
             "QUALITYRPA_AI_AUDIT_PATH": str(data / "audit.sqlite"),
         })
         base = f"http://127.0.0.1:{port}"
@@ -473,6 +508,7 @@ def main():
     print("SYNTHETIC_ADMIN_RUNTIME=PASS")
     print("SYNTHETIC_EXECUTIVE_RUNTIME=PASS")
     print("SYNTHETIC_PROJECTS_RUNTIME=PASS")
+    print("SYNTHETIC_ENGINEERING_RUNTIME=PASS")
     print("DATABASE_SCOPE=DISPOSABLE_SYNTHETIC")
     print("PRODUCTION_PROMOTION=BLOCKED")
 

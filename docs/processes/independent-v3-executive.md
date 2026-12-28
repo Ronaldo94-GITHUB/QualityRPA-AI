@@ -9,3 +9,5 @@ A data de referência valida o calendário 2000–2100 e compara prazos com o es
 Metas de exemplo editáveis: SLA 90%, OEE 85%, OS atrasadas 0, materiais abaixo do mínimo 0. São parâmetros de consulta, não padrões obrigatórios; não são persistidas. Saldo de materiais/ordens sem registros resulta em meta sem dados. Alertas mostram pontos de atenção separados por fonte, sem somar contagens heterogêneas, sem ranking causal, sem inferir diagnóstico e sem autorizar ação. O painel exporta CSV com os agregados e escopo; uma consulta de exportação gera nova fotografia. Os endpoints requerem a chave de integração local; o painel não persiste a chave.
 
 Escopo local e sintético, nenhuma integração com a INNA, nenhuma execução operacional, autorização de produção ou lançamento financeiro. Homologação em navegador e controles de identidade real/por função continuam separados.
+
+IND12 adiciona a fonte independente de engenharia de processos: revisões de mapas e déficit de capacidade teórica do cenário proposto aprovado, sem registros individuais.

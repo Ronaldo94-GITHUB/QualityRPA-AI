@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 
 from app import executive
 from app.projects import ProjectStore
+from app.process_engineering import EngineeringStore
 from app.inventory import InventoryStore, MaterialCreate
 from app.assets import AssetStore, AssetCreate, PreventiveCreate
 from app.work_orders import WorkOrderStore
@@ -38,7 +39,7 @@ class ExecutiveTests(unittest.TestCase):
     def test_missing_and_disabled_are_not_zero_or_created(self):
         r=self.read()
         self.assertEqual(r["fontes_disponiveis"],0)
-        self.assertEqual(r["fontes_total"],10)
+        self.assertEqual(r["fontes_total"],11)
         self.assertTrue(all(m["status"]=="arquivo_ausente" and m["indicadores"]=={} for m in r["modulos"].values()))
         self.assertTrue(all(g["status"]=="sem_dados" for g in r["metas"]))
         self.assertFalse(any(p.exists() for p in self.paths.values()))
@@ -57,6 +58,7 @@ class ExecutiveTests(unittest.TestCase):
         NCStore(self.paths["qualidade"])
         QualityAuditStore(self.paths["sgq"])
         ProjectStore(self.paths["projetos"])
+        EngineeringStore(self.paths["engenharia"])
         admin=AdminStore(self.paths["administrativo"])
         admin.create_process(Process(**process()))
         admin.create_request(Request(**opening()))
@@ -68,7 +70,7 @@ class ExecutiveTests(unittest.TestCase):
         history.save("production","REAL-SECTOR","DEMO-M1",{"oee_pct":99.99})
         before={k:p.read_bytes() for k,p in self.paths.items()}
         report=self.read("DEMO-M1")
-        self.assertEqual(report["fontes_disponiveis"],10)
+        self.assertEqual(report["fontes_disponiveis"],11)
         m={k:v["indicadores"] for k,v in report["modulos"].items()}
         self.assertEqual(m["estoque"]["abaixo_minimo"],1)
         self.assertEqual(m["pcm"]["preventivas_atrasadas"],1)

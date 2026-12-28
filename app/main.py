@@ -1076,9 +1076,9 @@ def same_configured_path(path, other):
 
 
 def reject_special_ledger_collision(path):
-    for variable in ("QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH"):
+    for variable in ("QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH"):
         if same_configured_path(path,os.getenv(variable)):
-            raise HTTPException(503,"Administrative and project databases must be separate")
+            raise HTTPException(503,"Administrative, project and engineering databases must be separate")
 
 
 def admin_store():
@@ -1087,7 +1087,7 @@ def admin_store():
         raise HTTPException(503,"Administrative processes disabled")
     for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
-                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_PROJECTS_PATH"):
+                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Administrative database must be separate")
     return AdminStore(Path(path).resolve())
@@ -1225,7 +1225,7 @@ def project_store():
         raise HTTPException(503,"Improvement projects disabled")
     for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
-                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_ADMIN_PATH"):
+                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_ADMIN_PATH","QUALITYRPA_ENGINEERING_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Project database must be separate")
     return ProjectStore(Path(path).resolve())
@@ -1286,6 +1286,81 @@ def project_indicators(data_referencia: DateText):
 @app.get("/projetos-melhoria",response_class=HTMLResponse,include_in_schema=False)
 def project_dashboard():
     return HTMLResponse(Path(__file__).with_name("projects.html").read_text(encoding="utf-8"),
+                        headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
+                                 "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
+                                 "Content-Security-Policy":DASHBOARD_CSP})
+
+# IND12: synthetic process engineering, SIPOC and VSM; no executable workflows.
+from app.process_engineering import (
+    EngineeringStore, ProcessConflict, ProcessMissing, Design as EngineeringDesign,
+    Decision as EngineeringDecision, Revision as EngineeringRevision, analyze as analyze_engineering,
+)
+
+
+def engineering_store():
+    path=os.getenv("QUALITYRPA_ENGINEERING_PATH")
+    if not path:
+        raise HTTPException(503,"Process engineering disabled")
+    for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
+                     "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
+                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH",
+                     "QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH"):
+        if same_configured_path(path,os.getenv(variable)):
+            raise HTTPException(503,"Engineering database must be separate")
+    return EngineeringStore(Path(path).resolve())
+
+
+def engineering_operation(operation):
+    try:
+        return inventory_response(**{**operation(),"execucao_operacional":False,"automacao_disparada":False,
+            "identidades_verificadas":False,"medicao_verificada":False,"ganho_financeiro_real":False})
+    except ProcessConflict:
+        raise HTTPException(409,"Map revision, state or declared actor conflict")
+    except ProcessMissing:
+        raise HTTPException(404,"Map not registered")
+    except (OSError,sqlite3.Error):
+        raise HTTPException(503,"Process engineering unavailable")
+
+
+@app.post("/api/v3/engenharia-processos/simular",dependencies=[Depends(require_integration_key)])
+def engineering_simulation(data: EngineeringDesign):
+    return engineering_operation(lambda: {"analise":analyze_engineering(data)})
+
+
+@app.post("/api/v3/engenharia-processos",status_code=201,dependencies=[Depends(require_integration_key)])
+def engineering_create(data: EngineeringDesign):
+    return engineering_operation(lambda: {"mapa":engineering_store().create(data)})
+
+
+@app.get("/api/v3/engenharia-processos",dependencies=[Depends(require_integration_key)])
+def engineering_list():
+    return engineering_operation(lambda: {"mapas":engineering_store().list()})
+
+
+@app.get("/api/v3/engenharia-processos/detalhes",dependencies=[Depends(require_integration_key)])
+def engineering_detail(codigo: Code,revisao: EngineeringRevision):
+    return engineering_operation(lambda: {"mapa":engineering_store().detail(codigo,revisao)})
+
+
+@app.post("/api/v3/engenharia-processos/decisoes",status_code=201,dependencies=[Depends(require_integration_key)])
+def engineering_decision(data: EngineeringDecision):
+    return engineering_operation(lambda: {"evento":engineering_store().decision(data)})
+
+
+@app.get("/api/v3/engenharia-processos/historico",dependencies=[Depends(require_integration_key)])
+def engineering_history(codigo: Code,before: int | None = Query(None,ge=1,le=9223372036854775807),
+                        limit: int = Query(50,ge=1,le=100)):
+    return engineering_operation(lambda: engineering_store().history(codigo,before,limit))
+
+
+@app.get("/api/v3/engenharia-processos/indicadores",dependencies=[Depends(require_integration_key)])
+def engineering_indicators():
+    return engineering_operation(lambda: engineering_store().indicators())
+
+
+@app.get("/engenharia-processos",response_class=HTMLResponse,include_in_schema=False)
+def engineering_dashboard():
+    return HTMLResponse(Path(__file__).with_name("process_engineering.html").read_text(encoding="utf-8"),
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})
