@@ -20,6 +20,8 @@ from app.projects import APP_ID as PROJECT_ID, project_metrics
 from app.process_engineering import APP_ID as ENGINEERING_ID, engineering_metrics
 from app.production_planning import APP_ID as PRODUCTION_ID, planning_metrics
 
+from app.lean import APP_ID as LEAN_ID, lean_metrics
+
 # No store constructors: reporting never creates or migrates databases.
 # Each source has an independent read transaction. No cross-ledger atomicity.
 SOURCES = {
@@ -33,6 +35,7 @@ SOURCES = {
     "projetos": ("QUALITYRPA_PROJECTS_PATH", PROJECT_ID, {"improvement_projects","improvement_tasks","improvement_events"}),
     "engenharia": ("QUALITYRPA_ENGINEERING_PATH", ENGINEERING_ID, {"engineering_revisions","engineering_events"}),
     "pcp": ("QUALITYRPA_PRODUCTION_PLAN_PATH", PRODUCTION_ID, {"production_shifts","production_orders","production_events"}),
+    "lean": ("QUALITYRPA_LEAN_PATH", LEAN_ID, {"lean_studies","lean_events"}),
     "industrial": ("QUALITYRPA_HISTORY_PATH", 0, {"history","history_requests"}),
     "automacao": ("QUALITYRPA_AUTOMATION_PATH", 0, {"workflows"}),
 }
@@ -41,7 +44,7 @@ LABELS = {
     "ordens_servico":"Ordens de serviço", "compras":"Compras e suprimentos",
     "qualidade":"Não conformidades", "sgq":"Auditorias e documentos",
     "administrativo":"Processos administrativos", "projetos":"Projetos e melhoria contínua", "engenharia":"Engenharia de processos", "pcp":"Planejamento e controle da produção", "industrial":"Histórico industrial",
-    "automacao":"Automation Center",
+    "automacao":"Automation Center", "lean":"Lean Manufacturing e Kaizen",
 }
 
 
@@ -141,6 +144,8 @@ def read_metrics(db, source, reference, equipment, clock):
         return engineering_metrics(db)
     if source == "pcp":
         return planning_metrics(db,reference)
+    if source == "lean":
+        return lean_metrics(db,reference)
     if source == "industrial":
         # History records are client-reported, not verified. Only consider
         # demo-labelled records. No mixed-equipment OEE or raw content leaks.
@@ -248,7 +253,7 @@ def overview(reference,equipment=None,targets=None,environ=None,clock=time.time)
     alerts=[]
     for source,metric in (("estoque","abaixo_minimo"),("pcm","preventivas_atrasadas"),("ordens_servico","atrasadas"),
                           ("compras","aguardando_aprovacao"),("qualidade","atrasadas"),("sgq","planejadas_atrasadas"),
-                          ("administrativo","atrasadas"),("projetos","atrasados"),("projetos","tarefas_atrasadas"),("engenharia","mapas_com_deficit_capacidade"),("pcp","ordens_pcp_atrasadas"),("pcp","ordens_pcp_programadas_apos_prazo"),("automacao","expirados")):
+                          ("administrativo","atrasadas"),("projetos","atrasados"),("projetos","tarefas_atrasadas"),("engenharia","mapas_com_deficit_capacidade"),("pcp","ordens_pcp_atrasadas"),("pcp","ordens_pcp_programadas_apos_prazo"),("lean","lean_atrasados"),("automacao","expirados")):
         value=modules[source]["indicadores"].get(metric)
         if value is not None and value>0:
             alerts.append({"fonte":source,"indicador":metric,"quantidade":value})

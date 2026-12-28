@@ -1076,9 +1076,9 @@ def same_configured_path(path, other):
 
 
 def reject_special_ledger_collision(path):
-    for variable in ("QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH"):
+    for variable in ("QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH"):
         if same_configured_path(path,os.getenv(variable)):
-            raise HTTPException(503,"Administrative, project, engineering and production databases must be separate")
+            raise HTTPException(503,"Administrative, project, engineering, production and Lean databases must be separate")
 
 
 def admin_store():
@@ -1087,7 +1087,7 @@ def admin_store():
         raise HTTPException(503,"Administrative processes disabled")
     for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
-                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH"):
+                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Administrative database must be separate")
     return AdminStore(Path(path).resolve())
@@ -1225,7 +1225,7 @@ def project_store():
         raise HTTPException(503,"Improvement projects disabled")
     for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
-                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_ADMIN_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH"):
+                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_ADMIN_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Project database must be separate")
     return ProjectStore(Path(path).resolve())
@@ -1304,7 +1304,7 @@ def engineering_store():
     for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
                      "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH",
-                     "QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH"):
+                     "QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Engineering database must be separate")
     return EngineeringStore(Path(path).resolve())
@@ -1446,6 +1446,68 @@ def production_indicators(data_referencia: DateText):
 @app.get("/pcp",response_class=HTMLResponse,include_in_schema=False)
 def production_dashboard():
     return HTMLResponse(Path(__file__).with_name("production_planning.html").read_text(encoding="utf-8"),
+                        headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
+                                 "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
+                                 "Content-Security-Policy":DASHBOARD_CSP})
+
+# IND14: isolated synthetic Lean studies; no operational authorizations.
+from app.lean import LeanStore, LeanConflict, LeanMissing, Study as LeanStudy, Event as LeanEvent
+
+
+def lean_store():
+    path=os.getenv("QUALITYRPA_LEAN_PATH")
+    if not path:
+        raise HTTPException(503,"Lean studies disabled")
+    for variable in PRODUCTION_LEDGER_PATHS:
+        if variable!="QUALITYRPA_LEAN_PATH" and same_configured_path(path,os.getenv(variable)):
+            raise HTTPException(503,"Lean database must be separate")
+    return LeanStore(Path(path).resolve())
+
+
+def lean_operation(operation):
+    try:
+        return inventory_response(**{**operation(),"execucao_operacional":False,"identidades_verificadas":False,
+            "medicao_verificada":False,"estoque_movimentado":False,"maquina_liberada":False,"padrao_operacional_autorizado":False})
+    except LeanConflict:
+        raise HTTPException(409,"Study, revision, state or declared actor conflict")
+    except LeanMissing:
+        raise HTTPException(404,"Study not registered")
+    except (OSError,sqlite3.Error):
+        raise HTTPException(503,"Lean studies unavailable")
+
+
+@app.post("/api/v3/lean/estudos",status_code=201,dependencies=[Depends(require_integration_key)])
+def lean_create(data: LeanStudy):
+    return lean_operation(lambda: {"estudo":lean_store().create(data)})
+
+
+@app.get("/api/v3/lean/estudos",dependencies=[Depends(require_integration_key)])
+def lean_list():
+    return lean_operation(lambda: {"estudos":lean_store().studies()})
+
+
+@app.get("/api/v3/lean/detalhes",dependencies=[Depends(require_integration_key)])
+def lean_detail(codigo: Code):
+    return lean_operation(lambda: lean_store().detail(codigo))
+
+
+@app.post("/api/v3/lean/eventos",status_code=201,dependencies=[Depends(require_integration_key)])
+def lean_event(data: LeanEvent):
+    return lean_operation(lambda: {"evento":lean_store().event(data)})
+
+
+@app.get("/api/v3/lean/indicadores",dependencies=[Depends(require_integration_key)])
+def lean_indicators(data_referencia: DateText):
+    try:
+        checked_date(data_referencia)
+    except ValueError:
+        raise HTTPException(422,"Invalid reference date")
+    return lean_operation(lambda: lean_store().indicators(data_referencia))
+
+
+@app.get("/lean",response_class=HTMLResponse,include_in_schema=False)
+def lean_dashboard():
+    return HTMLResponse(Path(__file__).with_name("lean.html").read_text(encoding="utf-8"),
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})

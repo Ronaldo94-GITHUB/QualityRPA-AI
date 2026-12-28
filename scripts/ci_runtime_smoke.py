@@ -36,7 +36,7 @@ def request(base, path, *, key=None, payload=None):
 def verify(base, key):
     status, _, data = request(base, "/health")
     assert status == 200 and json.loads(data)["status"] == "online"
-    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras", "/nao-conformidades", "/auditorias-qualidade", "/processos-administrativos", "/gestao-empresarial", "/projetos-melhoria", "/engenharia-processos", "/pcp"):
+    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras", "/nao-conformidades", "/auditorias-qualidade", "/processos-administrativos", "/gestao-empresarial", "/projetos-melhoria", "/engenharia-processos", "/pcp", "/lean"):
         status, headers, _ = request(base, path)
         headers = {k.lower(): v for k, v in headers.items()}
         assert status == 200 and headers.get("cache-control") == "no-store"
@@ -445,6 +445,32 @@ def verify(base, key):
     status,_,data=request(base,pcp+"/detalhes?codigo=DEMO-TURNO1",key=key)
     assert status==200 and json.loads(data)["resumo"]["saldo_capacidade_seg"]==6600
 
+    # Lean studies remain synthetic, separately reviewed, without stock movement.
+    lean="/api/v3/lean"
+    common={"confirma_simulacao":True,"processo":"DEMO-P1","responsavel_demo":"DEMO-RESP","prazo":"2026-12-28"}
+    kaizen={**common,"codigo":"DEMO-LEAN1","tipo":"kaizen","desperdicio":"espera","unidade":"segundos",
+            "linha_base":100,"meta":80,"direcao":"reduzir"}
+    assert request(base,lean+"/estudos",payload=kaizen)[0]==401
+    assert request(base,lean+"/estudos",key=key,payload=kaizen)[0]==201
+    kanban={**common,"codigo":"DEMO-LEAN2","tipo":"kanban","demanda_un_h":60,"reposicao_min":30,
+            "seguranca_pct":20,"capacidade_contentor":10}
+    status,_,data=request(base,lean+"/estudos",key=key,payload=kanban)
+    assert status==201 and json.loads(data)["estudo"]["analise"]["cartoes_teoricos"]==4
+    def lean_event(action,state,actor,**kwargs):
+        return {"confirma_simulacao":True,"codigo":"DEMO-LEAN1","operacao_id":uuid4().hex,"acao":action,
+                "estado_esperado":state,"ator_demo":actor,"evidencia_demo":"DEMO-EV",**kwargs}
+    submission=lean_event("submeter","rascunho","DEMO-RESP",resultado_declarado=75)
+    status,_,data=request(base,lean+"/eventos",key=key,payload=submission)
+    assert status==201 and request(base,lean+"/eventos",key=key,payload=submission)[2]==data
+    assert request(base,lean+"/eventos",key=key,payload=lean_event("aprovar","em_revisao","DEMO-RESP"))[0]==409
+    status,_,data=request(base,lean+"/eventos",key=key,payload=lean_event("aprovar","em_revisao","DEMO-REV"))
+    result=json.loads(data)
+    assert status==201 and result["evento"]["meta_atingida"] and not result["acao_autorizada"]
+    assert not result["maquina_liberada"] and not result["estoque_movimentado"] and not result["padrao_operacional_autorizado"]
+    assert request(base,materials_url,key=key)[2]==pcp_stock_before
+    status,_,data=request(base,lean+"/detalhes?codigo=DEMO-LEAN1",key=key)
+    assert status==200 and len(json.loads(data)["eventos"])==2
+
     # Executive consolidation uses only existing synthetic ledgers, no writes.
     capture={"kind":"production","sector":"DEMO-PRODUCAO","equipment":"DEMO-M1",
              "result":{"oee_pct":81.25,"units_per_running_hour":57.14},"capture_id":"executive-demo"}
@@ -454,7 +480,7 @@ def verify(base, key):
     assert request(base,executive+"/resumo"+query)[0] == 401
     status,_,data=request(base,executive+"/resumo"+query,key=key)
     result=json.loads(data)
-    assert status == 200 and result["fontes_disponiveis"] == 12
+    assert status == 200 and result["fontes_disponiveis"] == 13
     assert result["somente_leitura"] and not result["execucao_operacional"]
     assert not result["acao_autorizada"] and not result["leitura_atomica_global"]
     modules=result["modulos"]
@@ -468,6 +494,7 @@ def verify(base, key):
     assert modules["projetos"]["indicadores"]["metas_atingidas_pct"] == 100
     assert modules["engenharia"]["indicadores"]["mapas_aprovados"] == 1
     assert modules["pcp"]["indicadores"]["atendimento_demanda_encerrada_pct"] == 96
+    assert modules["lean"]["indicadores"]["kaizens_meta_atingida_pct"] == 100
     assert modules["industrial"]["indicadores"]["ultimo_oee_pct"] == 81.25
     assert modules["automacao"]["indicadores"]["aprovados"] == 1
     assert result["metas"][1]["status"] == "atingida"
@@ -504,6 +531,7 @@ def main():
             "QUALITYRPA_PROJECTS_PATH": str(data / "projects.sqlite"),
             "QUALITYRPA_ENGINEERING_PATH": str(data / "engineering.sqlite"),
             "QUALITYRPA_PRODUCTION_PLAN_PATH": str(data / "production-plan.sqlite"),
+            "QUALITYRPA_LEAN_PATH": str(data / "lean.sqlite"),
             "QUALITYRPA_AI_AUDIT_PATH": str(data / "audit.sqlite"),
         })
         base = f"http://127.0.0.1:{port}"
@@ -547,6 +575,7 @@ def main():
     print("SYNTHETIC_PROJECTS_RUNTIME=PASS")
     print("SYNTHETIC_ENGINEERING_RUNTIME=PASS")
     print("SYNTHETIC_PCP_RUNTIME=PASS")
+    print("SYNTHETIC_LEAN_RUNTIME=PASS")
     print("DATABASE_SCOPE=DISPOSABLE_SYNTHETIC")
     print("PRODUCTION_PROMOTION=BLOCKED")
 
