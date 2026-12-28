@@ -36,7 +36,7 @@ def request(base, path, *, key=None, payload=None):
 def verify(base, key):
     status, _, data = request(base, "/health")
     assert status == 200 and json.loads(data)["status"] == "online"
-    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras", "/nao-conformidades", "/auditorias-qualidade", "/processos-administrativos"):
+    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras", "/nao-conformidades", "/auditorias-qualidade", "/processos-administrativos", "/gestao-empresarial"):
         status, headers, _ = request(base, path)
         headers = {k.lower(): v for k, v in headers.items()}
         assert status == 200 and headers.get("cache-control") == "no-store"
@@ -338,6 +338,34 @@ def verify(base, key):
     assert not json.loads(data)["associacao_verificada"]
     assert request(base,url+"/"+process["id"],key=key)[0] == 200
 
+    # Executive consolidation uses only existing synthetic ledgers, no writes.
+    capture={"kind":"production","sector":"DEMO-PRODUCAO","equipment":"DEMO-M1",
+             "result":{"oee_pct":81.25,"units_per_running_hour":57.14},"capture_id":"executive-demo"}
+    assert request(base,"/api/v2/historico",key=key,payload=capture)[0] == 201
+    query="?data_referencia=2026-12-29&equipamento=DEMO-M1&meta_oee=80"
+    executive="/api/v3/gestao"
+    assert request(base,executive+"/resumo"+query)[0] == 401
+    status,_,data=request(base,executive+"/resumo"+query,key=key)
+    result=json.loads(data)
+    assert status == 200 and result["fontes_disponiveis"] == 9
+    assert result["somente_leitura"] and not result["execucao_operacional"]
+    assert not result["acao_autorizada"] and not result["leitura_atomica_global"]
+    modules=result["modulos"]
+    assert modules["estoque"]["indicadores"]["materiais"] >= 1
+    assert modules["pcm"]["indicadores"]["conclusoes_preventivas"] == 1
+    assert modules["ordens_servico"]["indicadores"]["concluidas"] >= 1
+    assert modules["compras"]["indicadores"]["recebidas"] >= 1
+    assert modules["qualidade"]["indicadores"]["registros"] >= 1
+    assert modules["sgq"]["indicadores"]["encerradas"] == 1
+    assert modules["administrativo"]["indicadores"]["sla_pct"] == 100
+    assert modules["industrial"]["indicadores"]["ultimo_oee_pct"] == 81.25
+    assert modules["automacao"]["indicadores"]["aprovados"] == 1
+    assert result["metas"][1]["status"] == "atingida"
+    status,headers,data=request(base,executive+"/relatorio.csv"+query,key=key)
+    assert status == 200 and "attachment" in {k.lower():v for k,v in headers.items()}["content-disposition"]
+    assert "ultimo_oee_pct;81.25;80;minimo;atingida" in data.decode("utf-8-sig")
+
+
 
 def main():
     root = Path(__file__).resolve().parents[1]
@@ -402,6 +430,7 @@ def main():
     print("SYNTHETIC_NC_RUNTIME=PASS")
     print("SYNTHETIC_SGQ_AUDIT_RUNTIME=PASS")
     print("SYNTHETIC_ADMIN_RUNTIME=PASS")
+    print("SYNTHETIC_EXECUTIVE_RUNTIME=PASS")
     print("DATABASE_SCOPE=DISPOSABLE_SYNTHETIC")
     print("PRODUCTION_PROMOTION=BLOCKED")
 

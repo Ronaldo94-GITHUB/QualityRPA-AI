@@ -1173,3 +1173,40 @@ def admin_dashboard():
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})
+
+# IND10: read-only executive report; no DB initialization, operator actions or AI inference.
+from app.executive import overview as executive_overview, report_csv as executive_csv
+from fastapi.responses import Response as ExecutiveResponse
+
+
+def executive_report(data_referencia, equipamento, meta_sla, meta_oee, meta_os_atrasadas, meta_estoque_abaixo):
+    try:
+        checked_date(data_referencia)
+    except ValueError:
+        raise HTTPException(422,"Invalid reference date")
+    return inventory_response(**executive_overview(data_referencia,equipamento,
+        {"sla":meta_sla,"oee":meta_oee,"os_atrasadas":meta_os_atrasadas,"estoque_abaixo":meta_estoque_abaixo}))
+
+
+@app.get("/api/v3/gestao/resumo",dependencies=[Depends(require_integration_key)])
+def executive_summary(data_referencia: DateText, equipamento: Code | None = None,
+                      meta_sla: int = Query(90,ge=0,le=100), meta_oee: int = Query(85,ge=0,le=100),
+                      meta_os_atrasadas: int = Query(0,ge=0,le=300), meta_estoque_abaixo: int = Query(0,ge=0,le=200)):
+    return executive_report(data_referencia,equipamento,meta_sla,meta_oee,meta_os_atrasadas,meta_estoque_abaixo)
+
+
+@app.get("/api/v3/gestao/relatorio.csv",dependencies=[Depends(require_integration_key)])
+def executive_report_download(data_referencia: DateText, equipamento: Code | None = None,
+                              meta_sla: int = Query(90,ge=0,le=100), meta_oee: int = Query(85,ge=0,le=100),
+                              meta_os_atrasadas: int = Query(0,ge=0,le=300), meta_estoque_abaixo: int = Query(0,ge=0,le=200)):
+    report=executive_report(data_referencia,equipamento,meta_sla,meta_oee,meta_os_atrasadas,meta_estoque_abaixo)
+    return ExecutiveResponse(executive_csv(report),media_type="text/csv",
+                             headers={"Content-Disposition":'attachment; filename="qualityrpa-gestao.csv"'})
+
+
+@app.get("/gestao-empresarial",response_class=HTMLResponse,include_in_schema=False)
+def executive_dashboard():
+    return HTMLResponse(Path(__file__).with_name("executive.html").read_text(encoding="utf-8"),
+                        headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
+                                 "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
+                                 "Content-Security-Policy":DASHBOARD_CSP})
