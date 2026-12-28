@@ -36,7 +36,7 @@ def request(base, path, *, key=None, payload=None):
 def verify(base, key):
     status, _, data = request(base, "/health")
     assert status == 200 and json.loads(data)["status"] == "online"
-    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras", "/nao-conformidades", "/auditorias-qualidade", "/processos-administrativos", "/gestao-empresarial", "/projetos-melhoria", "/engenharia-processos", "/pcp", "/lean", "/logistica"):
+    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras", "/nao-conformidades", "/auditorias-qualidade", "/processos-administrativos", "/gestao-empresarial", "/projetos-melhoria", "/engenharia-processos", "/pcp", "/lean", "/logistica", "/custos-industriais"):
         status, headers, _ = request(base, path)
         headers = {k.lower(): v for k, v in headers.items()}
         assert status == 200 and headers.get("cache-control") == "no-store"
@@ -508,6 +508,47 @@ def verify(base, key):
     assert request(base,purchase_url,key=key)[2]==purchases_before
     assert request(base,pcp+"/detalhes?codigo=DEMO-TURNO1",key=key)[2]==production_before
 
+    # IND16: synthetic costs, declared independent review and read-only PCP context.
+    costs="/api/v3/custos"
+    center={"codigo":"DEMO-CC1","categoria":"geral","confirma_simulacao":True}
+    assert request(base,costs+"/centros",payload=center)[0]==401
+    assert request(base,costs+"/centros",key=key,payload=center)[0]==201
+    cost_common={"centro":"DEMO-CC1","responsavel_demo":"DEMO-RESP",
+                 "data_referencia":"2026-12-28","prazo_revisao":"2026-12-29","confirma_simulacao":True}
+    estimate={**cost_common,"tipo":"producao","codigo":"DEMO-COST1","referencia_demo":"DEMO-OP1",
+              "unidades_totais":100,"unidades_conformes":95,"maquina_min":120,
+              "taxa_maquina_centavos_h":10000,"materiais_centavos":50000,
+              "mao_obra_centavos":20000,"indiretos_centavos":10000}
+    status,_,data=request(base,costs+"/estudos",key=key,payload=estimate)
+    result=json.loads(data)
+    assert status==201 and result["estudo"]["analise"]["custo_total_estimado_centavos"]==100000
+    assert result["estudo"]["analise"]["custo_por_unidade_conforme_centavos"]==1053
+    assert not result["acao_autorizada"] and not result["lancamento_financeiro"]
+    status,_,data=request(base,costs+"/contexto?tipo=producao&codigo=DEMO-OP1",key=key)
+    result=json.loads(data)
+    ctx=result["referencia"]["dados"]
+    assert status==200 and ctx["demanda"]==100 and ctx["total_declarado"]==98 and ctx["conformes_declarados"]==96
+    assert not result["custos_importados"]
+    roi={**cost_common,"tipo":"roi","codigo":"DEMO-ROI1","referencia_demo":"DEMO-LEAN1",
+         "investimento_centavos":1000000,"custo_mensal_atual_centavos":400000,
+         "custo_mensal_proposto_centavos":250000,"horizonte_meses":12}
+    status,_,data=request(base,costs+"/estudos",key=key,payload=roi)
+    assert status==201 and json.loads(data)["estudo"]["analise"]["roi_simples_pct"]==80
+    def cost_event(action,state,actor):
+        return {"operacao_id":uuid4().hex,"codigo":"DEMO-ROI1","estado_esperado":state,
+                "acao":action,"ator_demo":actor,"evidencia_demo":"DEMO-EVID","confirma_simulacao":True}
+    assert request(base,costs+"/eventos",key=key,payload=cost_event("submeter","rascunho","DEMO-RESP"))[0]==201
+    assert request(base,costs+"/eventos",key=key,payload=cost_event("aprovar","em_revisao","DEMO-RESP"))[0]==409
+    e=cost_event("aprovar","em_revisao","DEMO-REV")
+    status,_,data=request(base,costs+"/eventos",key=key,payload=e)
+    assert status==201 and request(base,costs+"/eventos",key=key,payload=e)[2]==data
+    result=json.loads(data)
+    assert result["evento"]["estado_novo"]=="revisado"
+    assert not result["ganho_financeiro_verificado"] and not result["pagamento_real"]
+    assert not result["estimativa_contabil_certificada"] and not result["identidades_verificadas"]
+    assert request(base,pcp+"/detalhes?codigo=DEMO-TURNO1",key=key)[2]==production_before
+    assert request(base,materials_url,key=key)[2]==pcp_stock_before
+
     # Executive consolidation uses only existing synthetic ledgers, no writes.
     capture={"kind":"production","sector":"DEMO-PRODUCAO","equipment":"DEMO-M1",
              "result":{"oee_pct":81.25,"units_per_running_hour":57.14},"capture_id":"executive-demo"}
@@ -517,7 +558,7 @@ def verify(base, key):
     assert request(base,executive+"/resumo"+query)[0] == 401
     status,_,data=request(base,executive+"/resumo"+query,key=key)
     result=json.loads(data)
-    assert status == 200 and result["fontes_disponiveis"] == 14
+    assert status == 200 and result["fontes_disponiveis"] == 15
     assert result["somente_leitura"] and not result["execucao_operacional"]
     assert not result["acao_autorizada"] and not result["leitura_atomica_global"]
     modules=result["modulos"]
@@ -534,6 +575,7 @@ def verify(base, key):
     assert modules["lean"]["indicadores"]["kaizens_meta_atingida_pct"] == 100
     assert modules["logistica"]["indicadores"]["expedicoes_simuladas"] == 1
     assert modules["logistica"]["indicadores"]["contagens_divergentes"] == 1
+    assert modules["custos"]["indicadores"]["roi_revisados_positivos_pct"] == 100
     assert modules["industrial"]["indicadores"]["ultimo_oee_pct"] == 81.25
     assert modules["automacao"]["indicadores"]["aprovados"] == 1
     assert result["metas"][1]["status"] == "atingida"
@@ -572,6 +614,7 @@ def main():
             "QUALITYRPA_PRODUCTION_PLAN_PATH": str(data / "production-plan.sqlite"),
             "QUALITYRPA_LEAN_PATH": str(data / "lean.sqlite"),
             "QUALITYRPA_WAREHOUSE_PATH": str(data / "warehouse.sqlite"),
+            "QUALITYRPA_COSTS_PATH": str(data / "costs.sqlite"),
             "QUALITYRPA_AI_AUDIT_PATH": str(data / "audit.sqlite"),
         })
         base = f"http://127.0.0.1:{port}"
@@ -617,6 +660,7 @@ def main():
     print("SYNTHETIC_PCP_RUNTIME=PASS")
     print("SYNTHETIC_LEAN_RUNTIME=PASS")
     print("SYNTHETIC_WAREHOUSE_RUNTIME=PASS")
+    print("SYNTHETIC_COSTS_RUNTIME=PASS")
     print("DATABASE_SCOPE=DISPOSABLE_SYNTHETIC")
     print("PRODUCTION_PROMOTION=BLOCKED")
 

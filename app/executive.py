@@ -24,6 +24,8 @@ from app.lean import APP_ID as LEAN_ID, lean_metrics
 
 from app.warehouse import APP_ID as WAREHOUSE_ID, warehouse_metrics
 
+from app.industrial_costs import APP_ID as COST_ID, cost_metrics
+
 # No store constructors: reporting never creates or migrates databases.
 # Each source has an independent read transaction. No cross-ledger atomicity.
 SOURCES = {
@@ -39,6 +41,7 @@ SOURCES = {
     "pcp": ("QUALITYRPA_PRODUCTION_PLAN_PATH", PRODUCTION_ID, {"production_shifts","production_orders","production_events"}),
     "lean": ("QUALITYRPA_LEAN_PATH", LEAN_ID, {"lean_studies","lean_events"}),
     "logistica": ("QUALITYRPA_WAREHOUSE_PATH", WAREHOUSE_ID, {"warehouse_locations","warehouse_lots","warehouse_picks","warehouse_allocations","warehouse_events","warehouse_counts"}),
+    "custos": ("QUALITYRPA_COSTS_PATH", COST_ID, {"cost_centers","cost_studies","cost_events"}),
     "industrial": ("QUALITYRPA_HISTORY_PATH", 0, {"history","history_requests"}),
     "automacao": ("QUALITYRPA_AUTOMATION_PATH", 0, {"workflows"}),
 }
@@ -47,7 +50,7 @@ LABELS = {
     "ordens_servico":"Ordens de serviço", "compras":"Compras e suprimentos",
     "qualidade":"Não conformidades", "sgq":"Auditorias e documentos",
     "administrativo":"Processos administrativos", "projetos":"Projetos e melhoria contínua", "engenharia":"Engenharia de processos", "pcp":"Planejamento e controle da produção", "industrial":"Histórico industrial",
-    "automacao":"Automation Center", "logistica":"Logística e gestão de armazéns", "lean":"Lean Manufacturing e Kaizen",
+    "automacao":"Automation Center", "custos":"Custos industriais e produtividade", "logistica":"Logística e gestão de armazéns", "lean":"Lean Manufacturing e Kaizen",
 }
 
 
@@ -151,6 +154,8 @@ def read_metrics(db, source, reference, equipment, clock):
         return lean_metrics(db,reference)
     if source == "logistica":
         return warehouse_metrics(db,reference)
+    if source == "custos":
+        return cost_metrics(db,reference)
     if source == "industrial":
         # History records are client-reported, not verified. Only consider
         # demo-labelled records. No mixed-equipment OEE or raw content leaks.
@@ -258,7 +263,7 @@ def overview(reference,equipment=None,targets=None,environ=None,clock=time.time)
     alerts=[]
     for source,metric in (("estoque","abaixo_minimo"),("pcm","preventivas_atrasadas"),("ordens_servico","atrasadas"),
                           ("compras","aguardando_aprovacao"),("qualidade","atrasadas"),("sgq","planejadas_atrasadas"),
-                          ("administrativo","atrasadas"),("projetos","atrasados"),("projetos","tarefas_atrasadas"),("engenharia","mapas_com_deficit_capacidade"),("pcp","ordens_pcp_atrasadas"),("pcp","ordens_pcp_programadas_apos_prazo"),("lean","lean_atrasados"),("logistica","lotes_vencidos"),("logistica","contagens_divergentes"),("automacao","expirados")):
+                          ("administrativo","atrasadas"),("projetos","atrasados"),("projetos","tarefas_atrasadas"),("engenharia","mapas_com_deficit_capacidade"),("pcp","ordens_pcp_atrasadas"),("pcp","ordens_pcp_programadas_apos_prazo"),("lean","lean_atrasados"),("logistica","lotes_vencidos"),("logistica","contagens_divergentes"),("custos","custos_atrasados"),("automacao","expirados")):
         value=modules[source]["indicadores"].get(metric)
         if value is not None and value>0:
             alerts.append({"fonte":source,"indicador":metric,"quantidade":value})

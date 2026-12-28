@@ -1076,7 +1076,7 @@ def same_configured_path(path, other):
 
 
 def reject_special_ledger_collision(path):
-    for variable in ("QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH"):
+    for variable in ("QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Demonstration ledgers must be separate")
 
@@ -1087,7 +1087,7 @@ def admin_store():
         raise HTTPException(503,"Administrative processes disabled")
     for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
-                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH"):
+                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Administrative database must be separate")
     return AdminStore(Path(path).resolve())
@@ -1225,7 +1225,7 @@ def project_store():
         raise HTTPException(503,"Improvement projects disabled")
     for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
-                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_ADMIN_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH"):
+                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH","QUALITYRPA_ADMIN_PATH","QUALITYRPA_ENGINEERING_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Project database must be separate")
     return ProjectStore(Path(path).resolve())
@@ -1304,7 +1304,7 @@ def engineering_store():
     for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
                      "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH","QUALITYRPA_SGQ_AUDIT_PATH",
-                     "QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH"):
+                     "QUALITYRPA_ADMIN_PATH","QUALITYRPA_PROJECTS_PATH","QUALITYRPA_PRODUCTION_PLAN_PATH","QUALITYRPA_LEAN_PATH","QUALITYRPA_WAREHOUSE_PATH","QUALITYRPA_COSTS_PATH"):
         if same_configured_path(path,os.getenv(variable)):
             raise HTTPException(503,"Engineering database must be separate")
     return EngineeringStore(Path(path).resolve())
@@ -1592,6 +1592,80 @@ def warehouse_upstream_context(material: Code,compra: Code | None = None,ordem: 
 @app.get("/logistica",response_class=HTMLResponse,include_in_schema=False)
 def warehouse_dashboard():
     return HTMLResponse(Path(__file__).with_name("warehouse.html").read_text(encoding="utf-8"),
+                        headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
+                                 "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
+                                 "Content-Security-Policy":DASHBOARD_CSP})
+
+# IND16: synthetic industrial cost estimates; never accounting or payment instructions.
+from app.industrial_costs import (CostStore, CostConflict, CostMissing, Study as CostStudy,
+    Center as CostCenter, Event as CostEvent, Kind as CostKind, context as cost_context)
+
+
+def cost_store():
+    path=os.getenv("QUALITYRPA_COSTS_PATH")
+    if not path:
+        raise HTTPException(503,"Industrial costs disabled")
+    for variable in PRODUCTION_LEDGER_PATHS:
+        if variable!="QUALITYRPA_COSTS_PATH" and same_configured_path(path,os.getenv(variable)):
+            raise HTTPException(503,"Cost database must be separate")
+    return CostStore(Path(path).resolve())
+
+
+def cost_operation(operation):
+    try:
+        return inventory_response(**{**operation(),"execucao_operacional":False,"identidades_verificadas":False,
+            "lancamento_financeiro":False,"pagamento_real":False,"ganho_financeiro_verificado":False,
+            "estimativa_contabil_certificada":False,"somente_estimativa":True})
+    except CostConflict:
+        raise HTTPException(409,"Cost center, study, state or declared actor conflict")
+    except CostMissing:
+        raise HTTPException(404,"Cost center or study not registered")
+    except (OSError,sqlite3.Error):
+        raise HTTPException(503,"Industrial costs unavailable")
+
+
+@app.post("/api/v3/custos/centros",status_code=201,dependencies=[Depends(require_integration_key)])
+def cost_create_center(data: CostCenter):
+    return cost_operation(lambda: {"centro":cost_store().center(data)})
+
+
+@app.post("/api/v3/custos/estudos",status_code=201,dependencies=[Depends(require_integration_key)])
+def cost_create(data: CostStudy):
+    return cost_operation(lambda: {"estudo":cost_store().create(data)})
+
+
+@app.post("/api/v3/custos/eventos",status_code=201,dependencies=[Depends(require_integration_key)])
+def cost_event(data: CostEvent):
+    return cost_operation(lambda: {"evento":cost_store().event(data)})
+
+
+@app.get("/api/v3/custos/resumo",dependencies=[Depends(require_integration_key)])
+def cost_overview():
+    return cost_operation(lambda: cost_store().overview())
+
+
+@app.get("/api/v3/custos/detalhes",dependencies=[Depends(require_integration_key)])
+def cost_detail(codigo: Code):
+    return cost_operation(lambda: cost_store().detail(codigo))
+
+
+@app.get("/api/v3/custos/indicadores",dependencies=[Depends(require_integration_key)])
+def cost_indicators(data_referencia: DateText):
+    try:
+        checked_date(data_referencia)
+    except ValueError:
+        raise HTTPException(422,"Invalid reference date")
+    return cost_operation(lambda: cost_store().indicators(data_referencia))
+
+
+@app.get("/api/v3/custos/contexto",dependencies=[Depends(require_integration_key)])
+def cost_upstream_context(tipo: CostKind,codigo: Code):
+    return cost_operation(lambda: cost_context(tipo,codigo))
+
+
+@app.get("/custos-industriais",response_class=HTMLResponse,include_in_schema=False)
+def cost_dashboard():
+    return HTMLResponse(Path(__file__).with_name("industrial_costs.html").read_text(encoding="utf-8"),
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})
