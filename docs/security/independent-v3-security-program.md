@@ -123,7 +123,7 @@ confidential document isolation and fail-closed automation kill switch.
 
 ## Release sequence
 
-- IND22-B: real identity MFA, verified recovery and visual browser flow.
+- IND22-B: TOTP and offline recovery candidate implemented; separate schema, CI and visual/device verification pending. See [MFA pilot](ind22b-mfa-pilot.md).
 - IND23: centrally enforced business permissions, negative authorization tests.
 - IND24–25: PostgreSQL migrations on disposable databases, tenant context,
   RLS and mandatory cross-tenant denial for every business endpoint.

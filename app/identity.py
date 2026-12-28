@@ -123,13 +123,17 @@ class Principal:
 
 def initialize(path):
     """Explicit operator action only; never overwrite or adopt another file."""
+    _initialize(path)
+
+
+def _initialize(path, schema_version=SCHEMA_VERSION, configure=None):
     path = Path(path)
     descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     os.close(descriptor)
     try:
         with closing(sqlite3.connect(path)) as db, db:
             db.execute(f"PRAGMA application_id={APP_ID}")
-            db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+            db.execute(f"PRAGMA user_version={schema_version}")
             db.executescript("""
                 CREATE TABLE identities (
                     tenant TEXT NOT NULL, username TEXT NOT NULL, role TEXT NOT NULL,
@@ -158,12 +162,18 @@ def initialize(path):
                 );
                 CREATE INDEX identity_audit_owner ON identity_audit(tenant,id);
             """)
+            if configure:
+                configure(db)
     except BaseException:
         path.unlink(missing_ok=True)
         raise
 
 
 class IdentityStore:
+    schema_version = SCHEMA_VERSION
+    tables = TABLES
+    login_pattern = CODE_RE
+
     def __init__(self, path, clock=time.time):
         self.path = Path(path).resolve()
         self.clock = clock
@@ -177,8 +187,8 @@ class IdentityStore:
                 db.execute("PRAGMA foreign_keys=ON")
                 db.execute("PRAGMA trusted_schema=OFF")
                 if (db.execute("PRAGMA application_id").fetchone()[0] != APP_ID
-                    or db.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION
-                    or {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")} != TABLES):
+                    or db.execute("PRAGMA user_version").fetchone()[0] != self.schema_version
+                    or {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")} != self.tables):
                     raise Unavailable()
                 with db:
                     db.execute("BEGIN IMMEDIATE")
@@ -278,7 +288,7 @@ class IdentityStore:
         _validate_demo(tenant)
         _validate_demo(user)
         raw=password.encode("utf-8")
-        if not 1 <= len(raw) <= 512 or not CODE_RE.fullmatch(code):
+        if not 1 <= len(raw) <= 512 or not self.login_pattern.fullmatch(code):
             raise Denied()
         now=self._now()
         row=self._reserve_login(tenant,user,now)
@@ -290,9 +300,8 @@ class IdentityStore:
             current=db.execute("SELECT * FROM identities WHERE tenant=? AND username=?", (tenant,user)).fetchone()
             if (valid and row and current and current["active"] == 1
                 and current["generation"] == row["generation"] and current["role"] in ROLES):
-                # Each code is single-use, consumed atomically with the new session.
-                if db.execute("DELETE FROM login_codes WHERE tenant=? AND username=? AND digest=?",
-                              (tenant,user,_digest(code))).rowcount == 1:
+                # Factor consumption and session issuance share a transaction.
+                if self._consume_login_factor(db,current,code,self._now()):
                     now=self._now()
                     db.execute("DELETE FROM sessions WHERE expires<=? OR seen<=?", (now,now-IDLE_TTL))
                     db.execute("""DELETE FROM sessions WHERE digest IN (
@@ -307,6 +316,11 @@ class IdentityStore:
         if not token:
             raise Denied()
         return token
+
+    @staticmethod
+    def _consume_login_factor(db, row, code, now):
+        return db.execute("DELETE FROM login_codes WHERE tenant=? AND username=? AND digest=?",
+                          (row["tenant"],row["username"],_digest(code))).rowcount == 1
 
     def _principal(self,db,token,now,permission):
         if not isinstance(token,str) or not TOKEN_RE.fullmatch(token):

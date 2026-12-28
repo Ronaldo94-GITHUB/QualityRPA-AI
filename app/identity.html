@@ -20,7 +20,7 @@ button:focus-visible,input:focus-visible{outline:3px solid #aa570d;outline-offse
 <label>Empresa de demonstração<input id="tenant" type="text" maxlength="29" pattern="DEMO-[A-Z0-9][A-Z0-9\-]{0,23}" required placeholder="DEMO-EMPRESA"></label>
 <label>Usuário de demonstração<input id="user" type="text" maxlength="29" pattern="DEMO-[A-Z0-9][A-Z0-9\-]{0,23}" required placeholder="DEMO-USUARIO"></label>
 <label>Senha<input id="password" type="password" maxlength="128" autocomplete="off" required></label>
-<label>Código de uso único<input id="code" type="password" pattern="[a-f0-9]{32}" minlength="32" maxlength="32" autocomplete="off" required></label>
+<label>Código de uso único<input id="code" data-factor="codigo_unico" type="password" pattern="[a-f0-9]{32}" minlength="32" maxlength="32" autocomplete="off" required></label>
 <button id="enter" type="submit">Entrar no piloto</button>
 </form><p id="status" class="status" role="status" aria-live="polite">Acesso ainda não autenticado.</p>
 <div id="workspace" hidden>
@@ -46,23 +46,23 @@ async function api(path,method="GET",payload=null){
 }
 $("login").addEventListener("submit",async event=>{
   event.preventDefault();if(busy)return;
-  const payload={empresa_demo:$("tenant").value,usuario_demo:$("user").value,senha:$("password").value,codigo_unico:$("code").value};
+  const payload={empresa_demo:$("tenant").value,usuario_demo:$("user").value,senha:$("password").value,[$("code").dataset.factor]:$("code").value};
   clear();const current=epoch;busyState(true);
   try{
     const response=await api("login","POST",payload);
     if(current!==epoch)return;
-    if(typeof response.access_token!=="string"||response.acesso_dados_operacionais!==false)throw Error("invalid");
+    if(typeof response.access_token!=="string"||response.acesso_dados_operacionais!==false||($("code").dataset.factor==="codigo_totp"&&response.mfa_verified!==true))throw Error("invalid");
     token=response.access_token;
     const profile=await api("perfil");
     if(current!==epoch)return;
-    if(profile.acesso_dados_operacionais!==false)throw Error("invalid");
+    if(profile.acesso_dados_operacionais!==false||($("code").dataset.factor==="codigo_totp"&&profile.mfa_verified!==true))throw Error("invalid");
     $("profile").textContent=JSON.stringify(profile,null,2);
     $("users").hidden=!profile.permissoes.includes("usuarios.listar");
     $("audit").hidden=!profile.permissoes.includes("auditoria.listar");
     $("login").hidden=true;$("workspace").hidden=false;
-    status("Sessão local autenticada. Nenhum acesso operacional concedido.");
+    status($("code").dataset.factor==="codigo_totp"?"Sessão MFA autenticada. Nenhum acesso operacional concedido.":"Sessão local autenticada. Nenhum acesso operacional concedido.");
   }catch(error){if(current===epoch){clear();status(error.message==="429"?"Limite temporário atingido. Aguarde antes de tentar novamente.":"Não foi possível autenticar. Verifique suas credenciais e o ambiente.");}}
-  finally{payload.senha="";payload.codigo_unico="";busyState(false);}
+  finally{payload.senha="";delete payload.codigo_unico;delete payload.codigo_totp;busyState(false);}
 });
 async function read(part){
   if(busy||!token)return;const current=epoch;busyState(true);$("details").textContent="";$("details").hidden=true;

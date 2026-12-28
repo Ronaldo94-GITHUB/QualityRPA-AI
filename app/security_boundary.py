@@ -58,7 +58,7 @@ class LocalSecurityBoundary:
                 headers["X-Content-Type-Options"] = "nosniff"
                 headers["X-Frame-Options"] = "DENY"
                 headers["Referrer-Policy"] = "no-referrer"
-                if os.getenv("QUALITYRPA_IDENTITY_MODE") == "pilot":
+                if os.getenv("QUALITYRPA_IDENTITY_MODE") in {"pilot", "mfa_pilot"}:
                     headers["Cross-Origin-Resource-Policy"] = "same-origin"
                     headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
                     headers["X-Robots-Tag"] = "noindex, nofollow"
@@ -73,14 +73,14 @@ class LocalSecurityBoundary:
             await reject(400, "Invalid host")
             return
         mode = os.getenv("QUALITYRPA_IDENTITY_MODE", "legacy_demo")
-        if mode not in {"legacy_demo", "pilot"}:
+        if mode not in {"legacy_demo", "pilot", "mfa_pilot"}:
             await reject(503, "Invalid access mode")
             return
         path = scope.get("path", "")
         if mode == "legacy_demo" and (path == "/seguranca" or path.startswith("/api/v3/seguranca/")):
             await reject(404, "Not found")
             return
-        if mode == "pilot":
+        if mode in {"pilot", "mfa_pilot"}:
             # Do not publish this HTTP-only pilot or give a tenant access to the
             # globally scoped legacy business APIs. Reject proxy-forwarded and
             # non-loopback traffic, and deny new routes until explicitly reviewed.
@@ -109,7 +109,7 @@ class LocalSecurityBoundary:
             await reject(400, "Ambiguous authentication headers")
             return
 
-        max_body = min(self.max_body, PILOT_MAX_BODY) if mode == "pilot" else self.max_body
+        max_body = min(self.max_body, PILOT_MAX_BODY) if mode in {"pilot", "mfa_pilot"} else self.max_body
         lengths = header(b"content-length")
         transfers = header(b"transfer-encoding")
         declared = None

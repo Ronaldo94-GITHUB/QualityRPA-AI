@@ -7,6 +7,7 @@ import os
 
 from app.identity import (IdentityStore, configured_path, Denied, Forbidden,
                           Limited, Unavailable)
+from app.identity_mfa import MFAStore, configured_mfa_store
 from app.security_boundary import DASHBOARD_CSP
 
 PREFIX = "/api/v3/seguranca"
@@ -17,11 +18,15 @@ class Login(BaseModel):
     empresa_demo: str = Field(pattern=r"^DEMO-[A-Z0-9][A-Z0-9-]{0,23}$", max_length=29)
     usuario_demo: str = Field(pattern=r"^DEMO-[A-Z0-9][A-Z0-9-]{0,23}$", max_length=29)
     senha: str = Field(min_length=1, max_length=128, repr=False)
-    codigo_unico: str = Field(pattern=r"^[a-f0-9]{32}$", repr=False)
+    codigo_unico: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$", repr=False)
+    codigo_totp: str | None = Field(default=None, pattern=r"^[0-9]{6}$", repr=False)
 
 
 def _store():
-    if os.environ.get("QUALITYRPA_IDENTITY_MODE") != "pilot":
+    mode = os.environ.get("QUALITYRPA_IDENTITY_MODE")
+    if mode == "mfa_pilot":
+        return configured_mfa_store()
+    if mode != "pilot":
         raise HTTPException(404,"Not found")
     return IdentityStore(configured_path())
 
@@ -50,15 +55,33 @@ def _bearer(request):
 
 
 def access_page():
-    if os.environ.get("QUALITYRPA_IDENTITY_MODE") != "pilot":
+    mode = os.environ.get("QUALITYRPA_IDENTITY_MODE")
+    if mode not in {"pilot", "mfa_pilot"}:
         raise HTTPException(404,"Not found")
-    return HTMLResponse(Path(__file__).with_name("identity.html").read_text(encoding="utf-8"),
-                        headers={"Content-Security-Policy":DASHBOARD_CSP})
+    html = Path(__file__).with_name("identity.html").read_text(encoding="utf-8")
+    if mode == "mfa_pilot":
+        html = html.replace('data-factor="codigo_unico"', 'data-factor="codigo_totp"')
+        html = html.replace('Código de uso único', 'Código do aplicativo autenticador (6 dígitos)')
+        html = html.replace('pattern="[a-f0-9]{32}" minlength="32" maxlength="32"',
+                            'pattern="[0-9]{6}" minlength="6" maxlength="6" inputmode="numeric"')
+    return HTMLResponse(html, headers={"Content-Security-Policy":DASHBOARD_CSP})
 
 
 def login(data: Login):
-    return _run(lambda store: {"access_token": store.login(data.empresa_demo,data.usuario_demo,data.senha,data.codigo_unico),
-                               "token_type":"Bearer","modo":"piloto_local_sintetico","acesso_dados_operacionais":False})
+    def operation(store):
+        mfa = isinstance(store,MFAStore)
+        if mfa:
+            if data.codigo_totp is None or data.codigo_unico is not None:
+                raise Denied()
+            code = data.codigo_totp
+        else:
+            if data.codigo_unico is None or data.codigo_totp is not None:
+                raise Denied()
+            code = data.codigo_unico
+        return {"access_token":store.login(data.empresa_demo,data.usuario_demo,data.senha,code),
+                "token_type":"Bearer","modo":"piloto_local_sintetico","acesso_dados_operacionais":False,
+                "mfa_verified":mfa}
+    return _run(operation)
 
 
 def profile(request: Request):
