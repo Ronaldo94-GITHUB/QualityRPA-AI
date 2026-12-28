@@ -1,5 +1,6 @@
 """Identity pilot: real scrypt, SQLite transactions, durable consumption and isolation."""
 import os
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -33,7 +34,7 @@ class IdentityCoreTests(unittest.TestCase):
         raw=self.path.read_bytes()
         for secret in [self.password,*codes,token]:
             self.assertNotIn(secret.encode(),raw)
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             salt,hashed=db.execute("SELECT salt,password_hash FROM identities").fetchone()
             self.assertEqual((len(salt),len(hashed)),(16,32))
             self.assertEqual(db.execute("SELECT count(*) FROM login_codes").fetchone()[0],7)
@@ -145,7 +146,7 @@ class IdentityCoreTests(unittest.TestCase):
             self.store._reserve_login("DEMO-ORG1",f"DEMO-UNKNOWN{index}",self.now)
         with self.assertRaises(Limited):
             self.store._reserve_login("DEMO-ORG1","DEMO-ANOTHER",self.now)
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             self.assertEqual(db.execute("SELECT count FROM attempts WHERE bucket='unknown'").fetchone()[0],LOGIN_LIMIT)
 
     def test_ledger_collision_hardlink_and_schema_preservation(self):
@@ -153,7 +154,7 @@ class IdentityCoreTests(unittest.TestCase):
         with self.assertRaises(Unavailable):
             configured_path(env)
         other=self.path.with_name("other.sqlite")
-        with sqlite3.connect(other) as db:
+        with closing(sqlite3.connect(other)) as db, db:
             db.execute("CREATE TABLE ledger(value TEXT)")
         before=other.read_bytes()
         with self.assertRaises(Unavailable):
