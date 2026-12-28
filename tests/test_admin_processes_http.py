@@ -63,7 +63,10 @@ class AdminHTTPTests(unittest.TestCase):
         d=event("aprovar","aberta","DEMO-APROVADOR")
         response=self.post("/transicoes",d)
         self.assertEqual(response.status_code,201)
-        self.assertEqual(response.json(),self.post("/transicoes",d).json())
+        replay=self.post("/transicoes",d)
+        self.assertEqual(replay.status_code,201)
+        self.assertEqual(response.json(),replay.json())
+        self.assertEqual(response.content,replay.content)
         for flag in ("acao_autorizada","execucao_operacional","automacao_disparada","identidades_verificadas","gravacao_externa"):
             self.assertFalse(response.json()[flag])
         for task,actor in (("DEMO-T1","DEMO-R1"),("DEMO-T2","DEMO-R2")):

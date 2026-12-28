@@ -250,8 +250,11 @@ class AdminStore:
             cur = db.execute("INSERT INTO admin_events(operacao_id,codigo,payload,resultado) VALUES (?,?,?,?)",
                              (data.operacao_id,data.codigo,payload,dump(event)))
             event["sequencia"] = cur.lastrowid
-            db.execute("UPDATE admin_events SET resultado=? WHERE sequencia=?",(dump(event),cur.lastrowid))
-            return event
+            result = dump(event)
+            db.execute("UPDATE admin_events SET resultado=? WHERE sequencia=?",(result,cur.lastrowid))
+            # Return the persisted representation on both the first response and
+            # replay, preserving the exact serialized HTTP response ordering.
+            return json.loads(result)
 
     def history(self,code,before=None,limit=100):
         if not 1<=limit<=100:
