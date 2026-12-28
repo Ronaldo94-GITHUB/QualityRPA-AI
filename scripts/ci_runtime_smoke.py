@@ -36,7 +36,7 @@ def request(base, path, *, key=None, payload=None):
 def verify(base, key):
     status, _, data = request(base, "/health")
     assert status == 200 and json.loads(data)["status"] == "online"
-    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras", "/nao-conformidades"):
+    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos", "/ordens-servico", "/compras", "/nao-conformidades", "/auditorias-qualidade"):
         status, headers, _ = request(base, path)
         headers = {k.lower(): v for k, v in headers.items()}
         assert status == 200 and headers.get("cache-control") == "no-store"
@@ -264,6 +264,49 @@ def verify(base, key):
     assert request(base,materials_url,key=key)[2] == stock_before
 
 
+    # IND08: document revision and 5S report review, with a read-only NC reference.
+    sgq="/api/v3/sgq"
+    nc_before=request(base,nc_url,key=key)[2]
+    doc={"codigo":"DEMO-POP-1","revisao":1,"tipo":"pop","setor":"DEMO-SETOR","autor_demo":"DEMO-AUTOR",
+         "referencia_conteudo_demo":"DEMO-CONT-1","data_elaboracao":"2026-12-28","confirma_simulacao":True}
+    assert request(base,sgq+"/documentos",payload=doc)[0] == 401
+    status,_,data=request(base,sgq+"/documentos",key=key,payload=doc)
+    assert status == 201 and json.loads(data)["documento"]["status"] == "rascunho"
+    decision={"operacao_id":uuid4().hex,"codigo":"DEMO-POP-1","revisao":1,"estado_esperado":"rascunho",
+              "acao":"aprovar","revisor_demo":"DEMO-REVISOR","evidencia_demo":"DEMO-EVID","data_decisao":"2026-12-28","confirma_simulacao":True}
+    status,_,data=request(base,sgq+"/documentos/decisoes",key=key,payload=decision)
+    assert status == 201 and json.loads(data)["evento"]["estado_novo"] == "vigente"
+    assert not json.loads(data)["documento_operacional_liberado"]
+    assert request(base,sgq+"/documentos/decisoes",key=key,payload=decision)[2] == data
+    audit={"codigo":"DEMO-AUD-1","tipo":"5s","setor":"DEMO-SETOR","auditor_demo":"DEMO-AUDITOR",
+           "data_planejada":"2026-12-28","documento":"DEMO-POP-1","revisao_documento":1,"confirma_simulacao":True}
+    status,_,data=request(base,sgq+"/auditorias",key=key,payload=audit)
+    report=json.loads(data)["auditoria"]
+    assert status == 201 and len(report["checklist"]) == 5
+    assert request(base,sgq+"/documentos",key=key,payload={**doc,"revisao":2,"referencia_conteudo_demo":"DEMO-CONT-2"})[0] == 201
+    assert request(base,sgq+"/documentos/decisoes",key=key,payload={**decision,"operacao_id":uuid4().hex,"revisao":2})[0] == 201
+    status,_,data=request(base,sgq+"/auditorias/detalhes?codigo=DEMO-AUD-1",key=key)
+    assert status == 200 and json.loads(data)["auditoria"]["referencia_documento_demo"] == "DEMO-CONT-1"
+    findings=[{"item":c["item"],"resultado":"conforme" if i else "nao_conforme",
+               "evidencia_demo":f"DEMO-EVID-{i}","nc_codigo":None if i else "DEMO-NC-1"}
+              for i,c in enumerate(report["checklist"])]
+    inspection={"operacao_id":uuid4().hex,"codigo":"DEMO-AUD-1","auditor_demo":"DEMO-AUDITOR",
+                "data_inspecao":"2026-12-28","itens":findings,"confirma_simulacao":True}
+    status,_,data=request(base,sgq+"/auditorias/inspecoes",key=key,payload=inspection)
+    assert status == 201 and json.loads(data)["evento"]["estado_novo"] == "em_revisao"
+    review={"operacao_id":uuid4().hex,"codigo":"DEMO-AUD-1","estado_esperado":"em_revisao",
+            "acao":"aprovar_relatorio","revisor_demo":"DEMO-REVISOR","evidencia_demo":"DEMO-RELATORIO",
+            "data_decisao":"2026-12-28","confirma_simulacao":True}
+    assert request(base,sgq+"/auditorias/decisoes",key=key,payload={**review,"revisor_demo":"DEMO-AUDITOR"})[0] == 409
+    status,_,data=request(base,sgq+"/auditorias/decisoes",key=key,payload=review)
+    result=json.loads(data)
+    assert status == 201 and result["evento"]["estado_novo"] == "encerrada"
+    assert all(not result[k] for k in ("conformidade_certificada","execucao_operacional","nc_alterada","documento_operacional_liberado"))
+    status,_,data=request(base,sgq+"/indicadores?data_referencia=2026-12-29",key=key)
+    assert status == 200 and json.loads(data)["conformidade_relatorios_encerrados"]["5s"]["conformidade_pct"] == 80
+    assert request(base,nc_url,key=key)[2] == nc_before
+
+
 def main():
     root = Path(__file__).resolve().parents[1]
     key = secrets.token_urlsafe(48)
@@ -286,6 +329,7 @@ def main():
             "QUALITYRPA_WORK_ORDERS_PATH": str(data / "orders.sqlite"),
             "QUALITYRPA_PURCHASING_PATH": str(data / "purchases.sqlite"),
             "QUALITYRPA_NC_PATH": str(data / "nc.sqlite"),
+            "QUALITYRPA_SGQ_AUDIT_PATH": str(data / "sgq-audit.sqlite"),
             "QUALITYRPA_AI_AUDIT_PATH": str(data / "audit.sqlite"),
         })
         base = f"http://127.0.0.1:{port}"
@@ -323,6 +367,7 @@ def main():
     print("SYNTHETIC_WORK_ORDERS_RUNTIME=PASS")
     print("SYNTHETIC_PURCHASING_RUNTIME=PASS")
     print("SYNTHETIC_NC_RUNTIME=PASS")
+    print("SYNTHETIC_SGQ_AUDIT_RUNTIME=PASS")
     print("DATABASE_SCOPE=DISPOSABLE_SYNTHETIC")
     print("PRODUCTION_PROMOTION=BLOCKED")
 

@@ -564,7 +564,7 @@ def inventory_store():
     if not path:
         raise HTTPException(503, "Inventory disabled")
     resolved = Path(path).resolve()
-    for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH", "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_ASSETS_PATH", "QUALITYRPA_WORK_ORDERS_PATH", "QUALITYRPA_PURCHASING_PATH", "QUALITYRPA_NC_PATH"):
+    for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH", "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_ASSETS_PATH", "QUALITYRPA_WORK_ORDERS_PATH", "QUALITYRPA_PURCHASING_PATH", "QUALITYRPA_NC_PATH", "QUALITYRPA_SGQ_AUDIT_PATH"):
         other = os.getenv(variable)
         if other and resolved == Path(other).resolve():
             raise HTTPException(503, "Inventory path must be separate")
@@ -651,7 +651,7 @@ def asset_store():
         raise HTTPException(503, "Assets disabled")
     resolved = Path(path).resolve()
     for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH",
-                     "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_INVENTORY_PATH", "QUALITYRPA_WORK_ORDERS_PATH", "QUALITYRPA_PURCHASING_PATH", "QUALITYRPA_NC_PATH"):
+                     "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_INVENTORY_PATH", "QUALITYRPA_WORK_ORDERS_PATH", "QUALITYRPA_PURCHASING_PATH", "QUALITYRPA_NC_PATH", "QUALITYRPA_SGQ_AUDIT_PATH"):
         other = os.getenv(variable)
         if other and resolved == Path(other).resolve():
             raise HTTPException(503, "Asset path must be separate")
@@ -718,7 +718,7 @@ def work_order_store():
         raise HTTPException(503, "Work orders disabled")
     resolved = Path(path).resolve()
     for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH",
-                     "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_INVENTORY_PATH", "QUALITYRPA_ASSETS_PATH", "QUALITYRPA_PURCHASING_PATH", "QUALITYRPA_NC_PATH"):
+                     "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_INVENTORY_PATH", "QUALITYRPA_ASSETS_PATH", "QUALITYRPA_PURCHASING_PATH", "QUALITYRPA_NC_PATH", "QUALITYRPA_SGQ_AUDIT_PATH"):
         other = os.getenv(variable)
         if other and resolved == Path(other).resolve():
             raise HTTPException(503, "Work order path must be separate")
@@ -777,7 +777,7 @@ def purchasing_store():
         raise HTTPException(503, "Purchasing disabled")
     resolved = Path(path).resolve()
     for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH", "QUALITYRPA_AI_AUDIT_PATH",
-                     "QUALITYRPA_INVENTORY_PATH", "QUALITYRPA_ASSETS_PATH", "QUALITYRPA_WORK_ORDERS_PATH", "QUALITYRPA_NC_PATH"):
+                     "QUALITYRPA_INVENTORY_PATH", "QUALITYRPA_ASSETS_PATH", "QUALITYRPA_WORK_ORDERS_PATH", "QUALITYRPA_NC_PATH", "QUALITYRPA_SGQ_AUDIT_PATH"):
         other = os.getenv(variable)
         if other and resolved == Path(other).resolve():
             raise HTTPException(503, "Purchasing path must be separate")
@@ -866,7 +866,7 @@ def nc_store():
     resolved = Path(path).resolve()
     for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH", "QUALITYRPA_AI_AUDIT_PATH",
                      "QUALITYRPA_INVENTORY_PATH", "QUALITYRPA_ASSETS_PATH", "QUALITYRPA_WORK_ORDERS_PATH",
-                     "QUALITYRPA_PURCHASING_PATH"):
+                     "QUALITYRPA_PURCHASING_PATH", "QUALITYRPA_SGQ_AUDIT_PATH"):
         other = os.getenv(variable)
         if other and resolved == Path(other).resolve():
             raise HTTPException(503, "SGQ path must be separate")
@@ -945,4 +945,107 @@ def nc_dashboard():
     return HTMLResponse(Path(__file__).with_name("nonconformities.html").read_text(encoding="utf-8"),
                         headers={"Cache-Control":"no-store", "X-Content-Type-Options":"nosniff",
                                  "Referrer-Policy":"no-referrer", "X-Frame-Options":"DENY",
+                                 "Content-Security-Policy":DASHBOARD_CSP})
+
+
+# IND08: synthetic internal audits, 5S and document reference revisions.
+from app.quality_audits import (
+    QualityAuditStore, DocumentRevision, DocumentDecision, DocumentStatus, Revision as SGQRevision,
+    AuditPlan, AuditSubmission, AuditDecision, AuditStatus as QualityAuditStatus,
+    SGQConflict, SGQMissing,
+)
+
+
+def quality_audit_store():
+    path=os.getenv("QUALITYRPA_SGQ_AUDIT_PATH")
+    if not path:
+        raise HTTPException(503,"SGQ audits disabled")
+    resolved=Path(path).resolve()
+    for variable in ("QUALITYRPA_HISTORY_PATH","QUALITYRPA_AUTOMATION_PATH","QUALITYRPA_AI_AUDIT_PATH",
+                     "QUALITYRPA_INVENTORY_PATH","QUALITYRPA_ASSETS_PATH","QUALITYRPA_WORK_ORDERS_PATH",
+                     "QUALITYRPA_PURCHASING_PATH","QUALITYRPA_NC_PATH"):
+        other=os.getenv(variable)
+        if other and resolved==Path(other).resolve():
+            raise HTTPException(503,"SGQ audit path must be separate")
+    return QualityAuditStore(resolved)
+
+
+def quality_audit_operation(operation):
+    try:
+        return inventory_response(**{**operation(),"execucao_operacional":False,
+            "evidencia_verificada_externamente":False,"conformidade_certificada":False,
+            "documento_operacional_liberado":False,"nc_alterada":False})
+    except SGQConflict:
+        raise HTTPException(409,"Audit, document or review conflict")
+    except SGQMissing:
+        raise HTTPException(404,"Audit, document or NC not registered")
+    except (sqlite3.Error,OSError):
+        raise HTTPException(503,"SGQ audit unavailable")
+
+
+@app.post("/api/v3/sgq/documentos",status_code=201,dependencies=[Depends(require_integration_key)])
+def sgq_document_create(data: DocumentRevision):
+    return quality_audit_operation(lambda: {"documento":quality_audit_store().document_create(data)})
+
+
+@app.get("/api/v3/sgq/documentos",dependencies=[Depends(require_integration_key)])
+def sgq_document_list(codigo: Code | None = None,status: DocumentStatus | None = None,
+                      cursor_codigo: Code | None = None,cursor_revisao: SGQRevision | None = None,
+                      limit: int = Query(100,ge=1,le=100)):
+    if (cursor_codigo is None)!=(cursor_revisao is None):
+        raise HTTPException(422,"Both document cursor fields required")
+    cursor=(cursor_codigo,cursor_revisao) if cursor_codigo is not None else None
+    return quality_audit_operation(lambda: quality_audit_store().list_documents(codigo,status,cursor,limit))
+
+
+@app.post("/api/v3/sgq/documentos/decisoes",status_code=201,dependencies=[Depends(require_integration_key)])
+def sgq_document_decide(data: DocumentDecision):
+    return quality_audit_operation(lambda: {"evento":quality_audit_store().document_decide(data)})
+
+
+@app.post("/api/v3/sgq/auditorias",status_code=201,dependencies=[Depends(require_integration_key)])
+def sgq_audit_create(data: AuditPlan):
+    return quality_audit_operation(lambda: {"auditoria":quality_audit_store().audit_create(data)})
+
+
+@app.get("/api/v3/sgq/auditorias",dependencies=[Depends(require_integration_key)])
+def sgq_audit_list(status: QualityAuditStatus | None = None):
+    return quality_audit_operation(lambda: {"auditorias":quality_audit_store().list_audits(status)})
+
+
+@app.get("/api/v3/sgq/auditorias/detalhes",dependencies=[Depends(require_integration_key)])
+def sgq_audit_details(codigo: Code):
+    return quality_audit_operation(lambda: quality_audit_store().audit_details(codigo))
+
+
+@app.post("/api/v3/sgq/auditorias/inspecoes",status_code=201,dependencies=[Depends(require_integration_key)])
+def sgq_audit_submit(data: AuditSubmission):
+    return quality_audit_operation(lambda: {"evento":quality_audit_store().audit_submit(data,lambda: nc_store().list_records())})
+
+
+@app.post("/api/v3/sgq/auditorias/decisoes",status_code=201,dependencies=[Depends(require_integration_key)])
+def sgq_audit_decide(data: AuditDecision):
+    return quality_audit_operation(lambda: {"evento":quality_audit_store().audit_decide(data)})
+
+
+@app.get("/api/v3/sgq/historico",dependencies=[Depends(require_integration_key)])
+def sgq_history(entidade: Literal["documento","auditoria"] | None = None,codigo: Code | None = None,
+                before: int | None = Query(None,ge=1,le=9223372036854775807),limit: int = Query(100,ge=1,le=100)):
+    return quality_audit_operation(lambda: quality_audit_store().history(entidade,codigo,before,limit))
+
+
+@app.get("/api/v3/sgq/indicadores",dependencies=[Depends(require_integration_key)])
+def sgq_indicators(data_referencia: DateText):
+    try:
+        checked_date(data_referencia)
+    except ValueError:
+        raise HTTPException(422,"Invalid reference date")
+    return quality_audit_operation(lambda: quality_audit_store().indicators(data_referencia))
+
+
+@app.get("/auditorias-qualidade",response_class=HTMLResponse,include_in_schema=False)
+def sgq_audit_dashboard():
+    return HTMLResponse(Path(__file__).with_name("quality_audits.html").read_text(encoding="utf-8"),
+                        headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
+                                 "Referrer-Policy":"no-referrer","X-Frame-Options":"DENY",
                                  "Content-Security-Policy":DASHBOARD_CSP})
