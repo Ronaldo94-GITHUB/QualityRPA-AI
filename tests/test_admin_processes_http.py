@@ -18,8 +18,11 @@ class AdminHTTPTests(unittest.TestCase):
                     "QUALITYRPA_AUTOMATION_PATH":str(folder/"automation.sqlite"),
                     "QUALITYRPA_INVENTORY_PATH":str(folder/"inventory.sqlite")}
         key="synthetic-"+"x"*40
-        env=patch.dict(os.environ,{**self.paths,"QUALITYRPA_INTEGRATION_KEY":key,
-                                   "QUALITYRPA_ALLOWED_HOSTS":"127.0.0.1,localhost"})
+        # Do not override the shared test-host environment: the first request
+        # initializes the app's security middleware for the entire test run.
+        # conftest permits testserver only inside pytest; runtime defaults stay
+        # loopback-only. The client here uses the real loopback hostname.
+        env=patch.dict(os.environ,{**self.paths,"QUALITYRPA_INTEGRATION_KEY":key})
         env.start()
         self.addCleanup(env.stop)
         self.client=TestClient(app,base_url="http://127.0.0.1")
