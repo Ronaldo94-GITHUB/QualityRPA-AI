@@ -230,8 +230,9 @@ class ResourceStore:
                 raise ResourceConflict("Study limit")
             r = {**d.model_dump(mode="json"), "analise": analyze(d), "status": "rascunho",
                  "data_ultimo_evento": d.fim, "revisor_demo": None, "criado_em": now()}
-            db.execute("INSERT INTO resource_studies VALUES(?,?,?)", (d.codigo, payload, canonical(r)))
-            return r
+            saved = canonical(r)
+            db.execute("INSERT INTO resource_studies VALUES(?,?,?)", (d.codigo, payload, saved))
+            return json.loads(saved)
 
     def event(self, d):
         payload = canonical(d.model_dump(mode="json"))
@@ -259,8 +260,9 @@ class ResourceStore:
             cur = db.execute("INSERT INTO resource_events(operacao_id,codigo,payload,resultado) VALUES(?,?,?,?)",
                              (d.operacao_id, d.codigo, payload, canonical(e)))
             e["sequencia"] = cur.lastrowid
-            db.execute("UPDATE resource_events SET resultado=? WHERE sequencia=?", (canonical(e), cur.lastrowid))
-            return e
+            saved = canonical(e)
+            db.execute("UPDATE resource_events SET resultado=? WHERE sequencia=?", (saved, cur.lastrowid))
+            return json.loads(saved)
 
     def overview(self):
         with self.connection() as db:
