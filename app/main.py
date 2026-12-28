@@ -564,7 +564,7 @@ def inventory_store():
     if not path:
         raise HTTPException(503, "Inventory disabled")
     resolved = Path(path).resolve()
-    for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH", "QUALITYRPA_AI_AUDIT_PATH"):
+    for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH", "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_ASSETS_PATH"):
         other = os.getenv(variable)
         if other and resolved == Path(other).resolve():
             raise HTTPException(503, "Inventory path must be separate")
@@ -632,6 +632,73 @@ def pcm_plan(data: MaintenancePlan):
 @app.get("/pcm", response_class=HTMLResponse, include_in_schema=False)
 def pcm_dashboard():
     return HTMLResponse(Path(__file__).with_name("pcm.html").read_text(encoding="utf-8"),
+                        headers={"Cache-Control": "no-store",
+                                 "X-Content-Type-Options": "nosniff",
+                                 "Referrer-Policy": "no-referrer",
+                                 "X-Frame-Options": "DENY",
+                                 "Content-Security-Policy": DASHBOARD_CSP})
+
+
+# IND04: separate synthetic asset registry and recurrence, never a real service order.
+from app.assets import (
+    AssetStore, AssetCreate, PreventiveCreate, Completion, ScheduleWindow,
+    AssetConflict, AssetMissing,
+)
+
+def asset_store():
+    path = os.getenv("QUALITYRPA_ASSETS_PATH")
+    if not path:
+        raise HTTPException(503, "Assets disabled")
+    resolved = Path(path).resolve()
+    for variable in ("QUALITYRPA_HISTORY_PATH", "QUALITYRPA_AUTOMATION_PATH",
+                     "QUALITYRPA_AI_AUDIT_PATH", "QUALITYRPA_INVENTORY_PATH"):
+        other = os.getenv(variable)
+        if other and resolved == Path(other).resolve():
+            raise HTTPException(503, "Asset path must be separate")
+    return AssetStore(resolved)
+
+def asset_operation(operation, *args, **kwargs):
+    try:
+        return operation(*args, **kwargs)
+    except AssetConflict:
+        raise HTTPException(409, "Asset or preventive cycle conflict")
+    except AssetMissing:
+        raise HTTPException(404, "Asset or preventive plan not registered")
+    except (sqlite3.Error, OSError):
+        raise HTTPException(503, "Assets unavailable")
+
+@app.post("/api/v3/ativos", status_code=201, dependencies=[Depends(require_integration_key)])
+def asset_create(data: AssetCreate):
+    return inventory_response(ativo=asset_operation(lambda: asset_store().create_asset(data)))
+
+@app.get("/api/v3/ativos", dependencies=[Depends(require_integration_key)])
+def asset_list():
+    return inventory_response(ativos=asset_operation(lambda: asset_store().list_assets()))
+
+@app.post("/api/v3/ativos/planos", status_code=201, dependencies=[Depends(require_integration_key)])
+def asset_create_plan(data: PreventiveCreate):
+    return inventory_response(plano=asset_operation(lambda: asset_store().create_plan(data)))
+
+@app.get("/api/v3/ativos/planos", dependencies=[Depends(require_integration_key)])
+def asset_plans():
+    return inventory_response(planos=asset_operation(lambda: asset_store().list_plans()))
+
+@app.post("/api/v3/ativos/conclusoes", status_code=201, dependencies=[Depends(require_integration_key)])
+def asset_complete(data: Completion):
+    return inventory_response(conclusao=asset_operation(lambda: asset_store().complete(data)))
+
+@app.get("/api/v3/ativos/conclusoes", dependencies=[Depends(require_integration_key)])
+def asset_completions(plano: Code | None = None, before: int | None = Query(None, ge=1, le=9223372036854775807),
+                      limit: int = Query(100, ge=1, le=100)):
+    return inventory_response(**asset_operation(lambda: asset_store().list_completions(plano, before, limit)))
+
+@app.post("/api/v3/ativos/programar", dependencies=[Depends(require_integration_key)])
+def asset_schedule(data: ScheduleWindow):
+    return asset_operation(lambda: asset_store().schedule(data, inventory_store().list_materials()))
+
+@app.get("/ativos", response_class=HTMLResponse, include_in_schema=False)
+def assets_dashboard():
+    return HTMLResponse(Path(__file__).with_name("assets.html").read_text(encoding="utf-8"),
                         headers={"Cache-Control": "no-store",
                                  "X-Content-Type-Options": "nosniff",
                                  "Referrer-Policy": "no-referrer",

@@ -36,7 +36,7 @@ def request(base, path, *, key=None, payload=None):
 def verify(base, key):
     status, _, data = request(base, "/health")
     assert status == 200 and json.loads(data)["status"] == "online"
-    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm"):
+    for path in ("/dashboard", "/automacao", "/inteligencia", "/conhecimento", "/materiais", "/estoque", "/pcm", "/ativos"):
         status, headers, _ = request(base, path)
         headers = {k.lower(): v for k, v in headers.items()}
         assert status == 200 and headers.get("cache-control") == "no-store"
@@ -109,6 +109,37 @@ def verify(base, key):
     status,_,data=request(base,movements_url,key=key)
     assert status == 200 and len(json.loads(data)["movimentos"]) == 2
 
+    assets_url="/api/v3/ativos"
+    asset={"codigo":"DEMO-M1","categoria":"maquina","setor":"DEMO-PRODUCAO",
+           "localizacao":"DEMO-LINHA-1","criticidade":"alta"}
+    assert request(base,assets_url,payload=asset)[0] == 401
+    assert request(base,assets_url,key=key,payload=asset)[0] == 201
+    preventive={"codigo":"DEMO-PM-1","equipamento":"DEMO-M1","tipo":"troca_filtro",
+        "periodicidade_dias":30,"primeiro_vencimento":"2026-12-27","duracao_minutos":60,
+        "materiais":[{"codigo":"DEMO-SMOKE","quantidade":6}]}
+    assert request(base,assets_url+"/planos",key=key,payload=preventive)[0] == 201
+    schedule={"data_referencia":"2026-12-27","horizonte_dias":7}
+    status,_,data=request(base,assets_url+"/programar",key=key,payload=schedule)
+    result=json.loads(data)
+    assert status == 200 and result["tarefas_no_escopo"] == 1
+    assert result["necessidades"][0]["saldo_simulado"] == 4
+    assert not result["reservas_reais_criadas"]
+    completion={"operacao_id":uuid4().hex,"plano":"DEMO-PM-1",
+                "vencimento_esperado":"2026-12-27","data_conclusao":"2026-12-28"}
+    status,_,data=request(base,assets_url+"/conclusoes",key=key,payload=completion)
+    assert status == 201 and json.loads(data)["conclusao"]["proximo_vencimento"] == "2027-01-27"
+    assert request(base,assets_url+"/conclusoes",key=key,payload=completion)[2] == data
+    assert request(base,assets_url+"/conclusoes",key=key,
+                   payload={**completion,"operacao_id":uuid4().hex})[0] == 409
+    status,_,data=request(base,assets_url+"/programar",key=key,payload=schedule)
+    assert status == 200 and json.loads(data)["tarefas_no_escopo"] == 0
+    status,_,data=request(base,materials_url,key=key)
+    assert status == 200 and json.loads(data)["materiais"][0]["disponivel"] == 10
+    status,_,data=request(base,movements_url,key=key)
+    assert status == 200 and len(json.loads(data)["movimentos"]) == 2
+    status,_,data=request(base,assets_url+"/conclusoes",key=key)
+    assert status == 200 and len(json.loads(data)["conclusoes"]) == 1
+
 
 def main():
     root = Path(__file__).resolve().parents[1]
@@ -128,6 +159,7 @@ def main():
             "QUALITYRPA_AUTOMATION_PATH": str(data / "automation.sqlite"),
             "QUALITYRPA_HISTORY_PATH": str(data / "history.sqlite"),
             "QUALITYRPA_INVENTORY_PATH": str(data / "inventory.sqlite"),
+            "QUALITYRPA_ASSETS_PATH": str(data / "assets.sqlite"),
             "QUALITYRPA_AI_AUDIT_PATH": str(data / "audit.sqlite"),
         })
         base = f"http://127.0.0.1:{port}"
@@ -161,6 +193,7 @@ def main():
     print("LOOPBACK_RUNTIME_SMOKE=PASS")
     print("SYNTHETIC_INVENTORY_RUNTIME=PASS")
     print("SYNTHETIC_PCM_RUNTIME=PASS")
+    print("SYNTHETIC_ASSETS_RUNTIME=PASS")
     print("DATABASE_SCOPE=DISPOSABLE_SYNTHETIC")
     print("PRODUCTION_PROMOTION=BLOCKED")
 
