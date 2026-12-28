@@ -3,6 +3,7 @@ import os
 from contextlib import closing
 from pathlib import Path
 import sqlite3
+import secrets
 from tempfile import TemporaryDirectory
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -19,7 +20,7 @@ class IdentityCoreTests(unittest.TestCase):
         self.path=Path(temp.name)/"identity.sqlite"
         self.now=1_800_000_000
         self.store=IdentityStore(self.path,clock=lambda:self.now)
-        self.password="Synthetic-Pilot-passphrase-42"
+        self.password=secrets.token_urlsafe(32)
         initialize(self.path)
 
     def create(self,tenant="DEMO-ORG1",user="DEMO-USER1",role="administrador"):

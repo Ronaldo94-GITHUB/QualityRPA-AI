@@ -138,3 +138,13 @@ https://asvs.owasp.org/
 https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html
 https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html
 https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html
+
+## IND22-A scanner follow-up (2026-12-28)
+
+The Windows scanner reported the generic-api-key rule on the fixed synthetic
+password fixture in tests/test_identity_core.py, introduced in commit
+9809365b060bfac4bcce9748936dfa9acb4ab3df. The fixture was used only with a fresh
+temporary local SQLite identity database, not as an application, cloud, or
+production credential. Test passwords are now generated independently at run
+time. Historical findings must still be reviewed; do not suppress scanner rules
+or rewrite shared history to make the gate pass. Production remains blocked.
