@@ -113,10 +113,11 @@ class Principal:
     tenant: str
     user: str
     role: str
+    permissions: tuple
 
     def public(self):
         return {"empresa_demo": self.tenant, "usuario_demo": self.user,
-                "perfil": self.role, "permissoes": list(ROLES[self.role]),
+                "perfil": self.role, "permissoes": list(self.permissions),
                 "modo": "piloto_local_sintetico", "acesso_dados_operacionais": False,
                 "producao_autorizada": False}
 
@@ -173,6 +174,7 @@ class IdentityStore:
     schema_version = SCHEMA_VERSION
     tables = TABLES
     login_pattern = CODE_RE
+    roles = ROLES
 
     def __init__(self, path, clock=time.time):
         self.path = Path(path).resolve()
@@ -211,7 +213,7 @@ class IdentityStore:
         """Offline synthetic provisioning; no public registration or superuser bypass."""
         _validate_demo(tenant)
         _validate_demo(user)
-        if role not in ROLES:
+        if role not in self.roles:
             raise ValueError("Invalid role")
         raw = validate_password(password)
         salt = secrets.token_bytes(16)
@@ -299,7 +301,7 @@ class IdentityStore:
         with self._transaction() as db:
             current=db.execute("SELECT * FROM identities WHERE tenant=? AND username=?", (tenant,user)).fetchone()
             if (valid and row and current and current["active"] == 1
-                and current["generation"] == row["generation"] and current["role"] in ROLES):
+                and current["generation"] == row["generation"] and current["role"] in self.roles):
                 # Factor consumption and session issuance share a transaction.
                 if self._consume_login_factor(db,current,code,self._now()):
                     now=self._now()
@@ -330,12 +332,12 @@ class IdentityStore:
             WHERE s.digest=?""", (_digest(token),)).fetchone()
         if (not row or row["active"] != 1 or row["generation"] != row["current_generation"]
                 or not row["created"] <= row["seen"] <= now < row["expires"]
-                or now-row["seen"] >= IDLE_TTL or row["role"] not in ROLES):
+                or now-row["seen"] >= IDLE_TTL or row["role"] not in self.roles):
             raise Denied()
-        if permission not in ROLES[row["role"]]:
+        if permission not in self.roles[row["role"]]:
             raise Forbidden()
         db.execute("UPDATE sessions SET seen=? WHERE digest=?", (now,_digest(token)))
-        return Principal(row["tenant"], row["username"], row["role"])
+        return Principal(row["tenant"], row["username"], row["role"], self.roles[row["role"]])
 
     def whoami(self,token):
         with self._transaction() as db:

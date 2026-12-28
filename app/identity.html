@@ -7,10 +7,10 @@
 header{background:#172f47;color:white;padding:20px 24px;border-bottom:4px solid #319891}header h1{font-size:22px;margin:0}
 main{max-width:880px;margin:auto;padding:28px 20px}section{background:white;border:1px solid #d6e1e9;border-radius:12px;padding:24px;margin-bottom:20px}
 h2{margin:0 0 8px;font-size:22px}p{margin:0 0 15px;color:#40596d}label{display:grid;gap:5px;margin:14px 0;font-weight:600}
-input,button{font:inherit;border:1px solid #8296a8;border-radius:6px;padding:10px;min-height:44px;width:100%;color:#183047}
+input,button,select{font:inherit;border:1px solid #8296a8;border-radius:6px;padding:10px;min-height:44px;width:100%;color:#183047}
 button{background:#086773;color:white;border-color:#086773;cursor:pointer;font-weight:650}
 button.secondary{background:white;color:#086773}button:disabled{opacity:.55;cursor:wait}
-button:focus-visible,input:focus-visible{outline:3px solid #aa570d;outline-offset:3px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f2f6f8;padding:12px;border-radius:6px}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #aa570d;outline-offset:3px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f2f6f8;padding:12px;border-radius:6px}
 .actions{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}.actions button{width:auto}.status{padding:11px;background:#e0f1ef;border-left:4px solid #08736d}[hidden]{display:none!important}
 @media(max-width:500px){main{padding:14px}section{padding:16px}.actions button{width:100%}}
 </style></head>
@@ -27,6 +27,14 @@ button:focus-visible,input:focus-visible{outline:3px solid #aa570d;outline-offse
 <h2>Minha identidade</h2><pre id="profile"></pre>
 <div class="actions"><button id="users" type="button" class="secondary" hidden>Usuários da empresa</button><button id="audit" type="button" class="secondary" hidden>Auditoria da empresa</button></div>
 <pre id="details" hidden></pre>
+<section id="rbac-panel" hidden>
+<h2>Módulos autorizados</h2><p>Fluxo de demonstração. Registros sintéticos separados dos módulos operacionais. Nenhuma decisão executa ações reais.</p>
+<label>Módulo atribuído<select id="module-select"></select></label>
+<div class="actions"><button id="rbac-list" type="button">Consultar registros</button><button id="rbac-create" type="button">Criar demonstração</button><button id="rbac-audit" class="secondary" type="button">Auditoria do módulo</button></div>
+<label>Registro sintético<select id="record-select"></select></label>
+<div class="actions"><button id="rbac-submit" type="button">Enviar para revisão</button><button id="rbac-approve" type="button">Validar simulação</button><button id="rbac-reject" class="secondary" type="button">Rejeitar simulação</button></div>
+<pre id="rbac-result" aria-live="polite"></pre>
+</section>
 <div class="actions"><button id="logout" type="button">Encerrar sessão</button><button id="revoke" class="secondary" type="button">Revogar minhas sessões</button></div>
 </div></section>
 <noscript><p>JavaScript é necessário para autenticação pela interface.</p></noscript>
@@ -34,10 +42,11 @@ button:focus-visible,input:focus-visible{outline:3px solid #aa570d;outline-offse
 "use strict";
 const $=id=>document.getElementById(id);
 let token=null,busy=false,epoch=0;
+let moduleState=[],recordState=[],rbacUser=null;
 const base="/api/v3/seguranca/";
 function status(message){$("status").textContent=message;}
-function busyState(value){busy=value;for(const id of ["enter","users","audit","logout","revoke"])$(id).disabled=value;}
-function clear(){epoch++;token=null;$("workspace").hidden=true;$("login").hidden=false;$("profile").textContent="";$("details").textContent="";$("details").hidden=true;$("users").hidden=true;$("audit").hidden=true;$("password").value="";$("code").value="";}
+function busyState(value){busy=value;for(const id of ["enter","users","audit","logout","revoke"])$(id).disabled=value;rbacControls();}
+function clear(){epoch++;token=null;resetRBAC();$("workspace").hidden=true;$("login").hidden=false;$("profile").textContent="";$("details").textContent="";$("details").hidden=true;$("users").hidden=true;$("audit").hidden=true;$("password").value="";$("code").value="";}
 async function api(path,method="GET",payload=null){
   const headers={};if(token)headers.Authorization="Bearer "+token;if(payload)headers["Content-Type"]="application/json";
   const response=await fetch(base+path,{method,headers,body:payload?JSON.stringify(payload):null,cache:"no-store",credentials:"omit",redirect:"error"});
@@ -59,11 +68,72 @@ $("login").addEventListener("submit",async event=>{
     $("profile").textContent=JSON.stringify(profile,null,2);
     $("users").hidden=!profile.permissoes.includes("usuarios.listar");
     $("audit").hidden=!profile.permissoes.includes("auditoria.listar");
+    if(profile.rbac_verified===true){
+      const catalog=await api("modulos");
+      if(current!==epoch)return;
+      if(catalog.execucao_operacional!==false||!Array.isArray(catalog.modulos))throw Error("invalid");
+      moduleState=catalog.modulos;rbacUser=profile.usuario_demo;
+      $("module-select").replaceChildren(...moduleState.map(m=>option(m.modulo,m.titulo)));
+      $("rbac-panel").hidden=false;
+      $("rbac-result").textContent=moduleState.length?"Selecione um módulo e consulte os registros.":"Nenhum módulo atribuído. Procure o operador.";
+      rbacControls();
+    }
     $("login").hidden=true;$("workspace").hidden=false;
     status($("code").dataset.factor==="codigo_totp"?"Sessão MFA autenticada. Nenhum acesso operacional concedido.":"Sessão local autenticada. Nenhum acesso operacional concedido.");
   }catch(error){if(current===epoch){clear();status(error.message==="429"?"Limite temporário atingido. Aguarde antes de tentar novamente.":"Não foi possível autenticar. Verifique suas credenciais e o ambiente.");}}
   finally{payload.senha="";delete payload.codigo_unico;delete payload.codigo_totp;busyState(false);}
 });
+function option(value,label){const o=document.createElement("option");o.value=value;o.textContent=label;return o;}
+function resetRBAC(){moduleState=[];recordState=[];rbacUser=null;$("rbac-panel").hidden=true;$("module-select").replaceChildren();$("record-select").replaceChildren();$("rbac-result").textContent="";}
+function rbacControls(){
+  const mod=moduleState.find(m=>m.modulo===$("module-select").value);
+  const rec=recordState.find(r=>r.id===$("record-select").value);
+  const allowed=a=>!busy&&!!mod&&Array.isArray(mod.acoes)&&mod.acoes.includes(a);
+  $("module-select").disabled=busy||!moduleState.length;
+  $("record-select").disabled=busy||!recordState.length;
+  $("rbac-list").disabled=!allowed("ler");$("rbac-create").disabled=!allowed("criar");
+  $("rbac-audit").disabled=!allowed("auditar");
+  $("rbac-submit").disabled=!allowed("enviar")||!rec||rec.autor_demo!==rbacUser||rec.status!=="rascunho";
+  const canReview=allowed("revisar")&&!!rec&&rec.autor_demo!==rbacUser&&rec.status==="enviado";
+  $("rbac-approve").disabled=!canReview;$("rbac-reject").disabled=!canReview;
+}
+function showRecords(data){
+  if(data.execucao_operacional!==false||!Array.isArray(data.registros))throw Error("invalid");
+  recordState=data.registros;
+  $("record-select").replaceChildren(...recordState.map(r=>option(r.id,r.id+" · "+r.status)));
+  $("rbac-result").textContent=JSON.stringify(data,null,2);
+}
+$("module-select").addEventListener("change",()=>{recordState=[];$("record-select").replaceChildren();$("rbac-result").textContent="Consulte os registros deste módulo.";rbacControls();});
+$("record-select").addEventListener("change",rbacControls);
+async function rbacAction(action,decision){
+  if(busy||!token||!moduleState.some(m=>m.modulo===$("module-select").value))return;
+  const current=epoch,modulo=$("module-select").value,registro=$("record-select").value;
+  busyState(true);
+  try{
+    let data;
+    if(action==="list")data=await api("registros/consultar","POST",{modulo});
+    else if(action==="audit"){
+      data=await api("modulos/auditoria","POST",{modulo});
+      if(current===epoch)$("rbac-result").textContent=JSON.stringify(data,null,2);
+      return;
+    }else{
+      const payload=action==="create"?{modulo}:action==="submit"?{modulo,registro}:{modulo,registro,decisao:decision};
+      const endpoint=action==="create"?"criar":action==="submit"?"enviar":"revisar";
+      const result=await api("registros/"+endpoint,"POST",payload);
+      if(result.execucao_operacional!==false)throw Error("invalid");
+      if(current!==epoch)return;
+      data=await api("registros/consultar","POST",{modulo});
+    }
+    if(current===epoch){showRecords(data);status("Ação sintética autorizada pelo servidor.");}
+  }catch(error){if(current===epoch){if(error.message==="401")clear();status("Ação negada ou indisponível.");}}
+  finally{busyState(false);}
+}
+$("rbac-list").addEventListener("click",()=>rbacAction("list"));
+$("rbac-create").addEventListener("click",()=>rbacAction("create"));
+$("rbac-audit").addEventListener("click",()=>rbacAction("audit"));
+$("rbac-submit").addEventListener("click",()=>rbacAction("submit"));
+$("rbac-approve").addEventListener("click",()=>rbacAction("review","validado_demo"));
+$("rbac-reject").addEventListener("click",()=>rbacAction("review","rejeitado_demo"));
 async function read(part){
   if(busy||!token)return;const current=epoch;busyState(true);$("details").textContent="";$("details").hidden=true;
   try{const data=await api(part);if(current!==epoch)return;$("details").textContent=JSON.stringify(data,null,2);$("details").hidden=false;status("Consulta autorizada na própria empresa.");}

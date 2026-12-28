@@ -119,16 +119,18 @@ class Enrolment:
     recovery_codes: tuple = field(repr=False)
 
 
+def _configure_mfa(db, master):
+    db.execute("""CREATE TABLE mfa_factors (
+        tenant TEXT NOT NULL, username TEXT NOT NULL, confirmed INTEGER NOT NULL DEFAULT 0,
+        last_step INTEGER NOT NULL DEFAULT -1, PRIMARY KEY (tenant,username),
+        FOREIGN KEY (tenant,username) REFERENCES identities(tenant,username))""")
+    db.execute("CREATE TABLE mfa_config (id INTEGER PRIMARY KEY CHECK(id=1), key_id BLOB NOT NULL)")
+    db.execute("INSERT INTO mfa_config VALUES(1,?)", (_key_id(master),))
+
+
 def initialize_mfa(path, master):
-    key_id = _key_id(master)
-    def configure(db):
-        db.execute("""CREATE TABLE mfa_factors (
-            tenant TEXT NOT NULL, username TEXT NOT NULL, confirmed INTEGER NOT NULL DEFAULT 0,
-            last_step INTEGER NOT NULL DEFAULT -1, PRIMARY KEY (tenant,username),
-            FOREIGN KEY (tenant,username) REFERENCES identities(tenant,username))""")
-        db.execute("CREATE TABLE mfa_config (id INTEGER PRIMARY KEY CHECK(id=1), key_id BLOB NOT NULL)")
-        db.execute("INSERT INTO mfa_config VALUES(1,?)", (key_id,))
-    _initialize(path, MFA_SCHEMA, configure)
+    _master_ok(master)
+    _initialize(path, MFA_SCHEMA, lambda db: _configure_mfa(db,master))
 
 
 class MFAStore(IdentityStore):
@@ -152,9 +154,12 @@ class MFAStore(IdentityStore):
         return Enrolment(base64.b32encode(_seed(self._master,row)).decode("ascii"),tuple(codes))
 
     def provision(self, tenant, user, role, password):
+        return self._provision(tenant,user,role,password)
+
+    def _provision(self, tenant, user, role, password, configure=None):
         _validate_demo(tenant)
         _validate_demo(user)
-        if role not in ROLES:
+        if role not in self.roles:
             raise ValueError("Invalid role")
         salt = secrets.token_bytes(16)
         hashed = _derive(validate_password(password),salt)
@@ -168,6 +173,8 @@ class MFAStore(IdentityStore):
                        (tenant,user,role,salt,hashed))
             db.execute("INSERT INTO mfa_factors(tenant,username) VALUES(?,?)",(tenant,user))
             self._insert_codes(db,tenant,user,codes)
+            if configure is not None:
+                configure(db)
             self._audit(db,self._now(),tenant,user,"mfa_provisioned")
             row = db.execute("SELECT * FROM identities WHERE tenant=? AND username=?",(tenant,user)).fetchone()
         return self._enrolment(row,codes)

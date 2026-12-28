@@ -124,7 +124,7 @@ confidential document isolation and fail-closed automation kill switch.
 ## Release sequence
 
 - IND22-B: TOTP and offline recovery candidate implemented; separate schema, CI and visual/device verification pending. See [MFA pilot](ind22b-mfa-pilot.md).
-- IND23: centrally enforced business permissions, negative authorization tests.
+- IND23: six-role RBAC with explicit grants for 28 modules, 200 classified legacy route/method pairs and a synthetic workflow boundary; legacy business data access remains blocked. See [RBAC pilot](ind23-rbac-pilot.md).
 - IND24–25: PostgreSQL migrations on disposable databases, tenant context,
   RLS and mandatory cross-tenant denial for every business endpoint.
 - IND26–29: secrets, audit, provider isolation, privacy operations, integrations,

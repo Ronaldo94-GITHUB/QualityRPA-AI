@@ -2,12 +2,14 @@
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pathlib import Path
+from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 import os
 
 from app.identity import (IdentityStore, configured_path, Denied, Forbidden,
                           Limited, Unavailable)
 from app.identity_mfa import MFAStore, configured_mfa_store
+from app.identity_rbac import RBACStore, configured_rbac_store
 from app.security_boundary import DASHBOARD_CSP
 
 PREFIX = "/api/v3/seguranca"
@@ -24,6 +26,8 @@ class Login(BaseModel):
 
 def _store():
     mode = os.environ.get("QUALITYRPA_IDENTITY_MODE")
+    if mode == "rbac_pilot":
+        return configured_rbac_store()
     if mode == "mfa_pilot":
         return configured_mfa_store()
     if mode != "pilot":
@@ -56,10 +60,10 @@ def _bearer(request):
 
 def access_page():
     mode = os.environ.get("QUALITYRPA_IDENTITY_MODE")
-    if mode not in {"pilot", "mfa_pilot"}:
+    if mode not in {"pilot", "mfa_pilot", "rbac_pilot"}:
         raise HTTPException(404,"Not found")
     html = Path(__file__).with_name("identity.html").read_text(encoding="utf-8")
-    if mode == "mfa_pilot":
+    if mode in {"mfa_pilot","rbac_pilot"}:
         html = html.replace('data-factor="codigo_unico"', 'data-factor="codigo_totp"')
         html = html.replace('Código de uso único', 'Código do aplicativo autenticador (6 dígitos)')
         html = html.replace('pattern="[a-f0-9]{32}" minlength="32" maxlength="32"',
@@ -110,6 +114,51 @@ def revoke_sessions(request: Request):
     return _run(operation)
 
 
+class ModuleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid",strict=True)
+    modulo: str = Field(pattern=r"^[a-z][a-z0-9-]{0,31}$",max_length=32)
+
+
+class RecordRequest(ModuleRequest):
+    registro: str = Field(pattern=r"^DEMO-R-[a-f0-9]{32}$",max_length=39)
+
+
+class ReviewRequest(RecordRequest):
+    decisao: Literal["validado_demo","rejeitado_demo"]
+
+
+def _rbac_run(operation):
+    def checked(store):
+        if not isinstance(store,RBACStore):
+            raise HTTPException(404,"Not found")
+        return operation(store)
+    return _run(checked)
+
+
+def modules(request: Request):
+    return _rbac_run(lambda store:store.catalogue(_bearer(request)))
+
+
+def records(request: Request, data: ModuleRequest):
+    return _rbac_run(lambda store:store.list_records(_bearer(request),data.modulo))
+
+
+def create_record(request: Request, data: ModuleRequest):
+    return _rbac_run(lambda store:store.create_record(_bearer(request),data.modulo))
+
+
+def submit_record(request: Request, data: RecordRequest):
+    return _rbac_run(lambda store:store.submit_record(_bearer(request),data.modulo,data.registro))
+
+
+def review_record(request: Request, data: ReviewRequest):
+    return _rbac_run(lambda store:store.review_record(_bearer(request),data.modulo,data.registro,data.decisao))
+
+
+def module_audit(request: Request, data: ModuleRequest):
+    return _rbac_run(lambda store:store.module_audit(_bearer(request),data.modulo))
+
+
 def install(app):
     # Explicit route registration keeps the existing application route inventory
     # flat across FastAPI versions and makes all reviewed endpoints discoverable.
@@ -119,5 +168,8 @@ def install(app):
         ("/login",login,"POST"), ("/perfil",profile,"GET"), ("/usuarios",users,"GET"),
         ("/auditoria",audit,"GET"), ("/logout",logout,"POST"),
         ("/revogar-sessoes",revoke_sessions,"POST"),
+        ("/modulos",modules,"GET"), ("/registros/consultar",records,"POST"),
+        ("/registros/criar",create_record,"POST"), ("/registros/enviar",submit_record,"POST"),
+        ("/registros/revisar",review_record,"POST"), ("/modulos/auditoria",module_audit,"POST"),
     ):
         app.add_api_route(PREFIX+suffix,endpoint,methods=[method],include_in_schema=False)
