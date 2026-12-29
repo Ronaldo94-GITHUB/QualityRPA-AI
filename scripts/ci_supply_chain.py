@@ -159,6 +159,10 @@ def git(repo, *args):
     return result.stdout
 
 
+def canonical_source_sha256(source):
+    return hashlib.sha256(source.replace("\r\n", "\n").replace("\r", "\n").encode("utf-8")).hexdigest()
+
+
 def tracked_python_paths(raw):
     entries = []
     for row in raw.decode("utf-8").split("\0"):
@@ -214,10 +218,11 @@ def audit_repo(repo):
         source = data.decode("utf-8-sig")
         for finding in scan_source(source):
             findings.append({"file": relative, **finding})
-        manifest.append({"file": relative, "sha256": hashlib.sha256(data).hexdigest()})
+        manifest.append({"file": relative, "sha256": hashlib.sha256(data).hexdigest(),
+                         "python_source_sha256": canonical_source_sha256(source)})
     if git(repo, "status", "--porcelain") or git(repo, "rev-parse", "HEAD").decode("ascii").strip() != head:
         raise EvidenceError("REPOSITORY_CHANGED")
-    return head, {"status": "REVIEW_REQUIRED" if findings else "PASS", "files_scanned": len(paths),
+    return head, {"head": head, "status": "REVIEW_REQUIRED" if findings else "PASS", "files_scanned": len(paths),
                   "findings": findings, "source_manifest": manifest,
                   "scope": "tracked Python app/scripts; targeted AST literals only"}
 

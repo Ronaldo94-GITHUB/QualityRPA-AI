@@ -3,7 +3,7 @@ import subprocess
 import unittest
 from pathlib import Path
 from scripts.ci_supply_chain import (
-    EvidenceError, inventory, requirements_from_text, scan_source, audit_repo, tracked_python_paths,
+    EvidenceError, inventory, requirements_from_text, scan_source, audit_repo, tracked_python_paths, canonical_source_sha256,
 )
 
 
@@ -103,6 +103,10 @@ class SupplyChainTest(unittest.TestCase):
 
     def test_ast_no_source_exposure(self):
         self.assertEqual(scan_source("eval('private-marker')"), [{"rule":"DYNAMIC_CODE","line":1}])
+
+    def test_canonical_python_line_endings(self):
+        self.assertEqual(canonical_source_sha256("print(1)\r\n"), canonical_source_sha256("print(1)\n"))
+        self.assertNotEqual(canonical_source_sha256("print(2)\n"), canonical_source_sha256("print(1)\n"))
 
     def test_index_modes_and_traversal(self):
         def entry(mode, path, stage="0"):

@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from urllib.request import urlopen
 import venv
 import zipfile
+from packaging.version import Version
 
 PIP_AUDIT_VERSION = "2.10.1"
 GITLEAKS_VERSION = "8.30.1"
@@ -163,6 +164,18 @@ def inventory(site_packages):
     return found
 
 
+def scanner_evidence(head, installed, deps, current, history, unchanged):
+    normalized = {name: str(Version(version)) for name, version in installed.items()}
+    digest = hashlib.sha256(json.dumps(normalized, sort_keys=True, separators=(",", ":")).encode("ascii")).hexdigest()
+    return {"head": head, "inventory_sha256": digest, "project_unchanged": unchanged,
+            "production_promotion": "BLOCKED",
+            "dependency_audit": {"status": deps["status"], "findings": len(deps["findings"]),
+                                 "packages_scanned": deps.get("packages_scanned")},
+            "tracked_snapshot": {"status": current["status"], "findings": len(current["findings"]),
+                                 "tracked_files": current.get("tracked_files")},
+            "reachable_git_history": {"status": history["status"], "findings": len(history["findings"])}}
+
+
 def audit_dependencies(work, site_packages, installed):
     auditor = work / "audit-venv"
     venv.EnvBuilder(with_pip=True).create(auditor)
@@ -295,6 +308,8 @@ def main():
     print("REDACTED_REPORT=" + str(target))
     status = [deps["status"], current["status"], history["status"]]
     complete = unchanged and all(item == "PASS" for item in status)
+    compact = scanner_evidence(head, installed, deps, current, history, unchanged)
+    print("SCANNER_EVIDENCE_JSON=" + json.dumps(compact, sort_keys=True, separators=(",", ":")))
     print("SCANNER_GATE=" + ("PASS" if complete else "BLOCKED"))
     print("PRODUCTION_PROMOTION=BLOCKED")
     return 0 if complete else 3 if not unchanged or "INCOMPLETE" in status else 2
