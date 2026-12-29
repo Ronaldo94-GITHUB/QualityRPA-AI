@@ -25,7 +25,10 @@ GITLEAKS_URL = (
     "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/" + GITLEAKS_ARCHIVE
 )
 FINDINGS_EXIT = 7
-EXPECTED_BRANCHES = {"development/qualityrpa-v2", "development/qualityrpa-v3"}
+EXPECTED_BRANCHES = {
+    "development/qualityrpa-v2", "development/qualityrpa-v3",
+    "security/qualityrpa-ind27a-audit-integrity",
+}
 
 
 class AuditError(RuntimeError):

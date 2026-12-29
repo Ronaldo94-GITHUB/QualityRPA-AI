@@ -3,6 +3,7 @@ import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -23,8 +24,17 @@ class TestAuditIntegrity(unittest.TestCase):
         return self.chain.append(anchor, "DEMO-ORG", "DEMO-ADMIN", "login_allowed")
 
     def edit(self, sql, args=()):
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute(sql, args)
+
+    def test_edit_commits_and_closes_connection(self):
+        connection = sqlite3.connect(self.path)
+        with patch("sqlite3.connect", return_value=connection):
+            self.edit("PRAGMA user_version=2")
+        with self.assertRaises(sqlite3.ProgrammingError):
+            connection.execute("SELECT 1")
+        with closing(sqlite3.connect(self.path)) as check:
+            self.assertEqual(check.execute("PRAGMA user_version").fetchone()[0], 2)
 
     def test_empty_and_reopen(self):
         self.assertEqual(AuditChain(self.path, self.key).verify(self.genesis), self.genesis)

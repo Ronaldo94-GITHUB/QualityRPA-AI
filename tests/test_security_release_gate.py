@@ -115,6 +115,11 @@ class SecurityReleaseGateTest(unittest.TestCase):
             s for s in self.data["jobs"][1]["steps"] if s["name"] != "IND27-30 integrated security candidate"]
         self.check_block("JOB_2_STEP_7_NOT_SUCCESSFUL")
 
+    def test_supply_chain_required(self):
+        self.data["jobs"][0]["steps"] = [
+            s for s in self.data["jobs"][0]["steps"] if s["name"] != "IND30-B SBOM and targeted static policy"]
+        self.check_block("JOB_1_STEP_16_NOT_SUCCESSFUL")
+
     def test_linux_scanner_skipped_expected(self):
         self.data["jobs"][1]["steps"].append(dict(name=_SCANNER, status="completed", conclusion="skipped"))
         self.assertEqual(evaluate(**self.data).status, "HUMAN_REVIEW_REQUIRED")

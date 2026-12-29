@@ -22,6 +22,7 @@ _COMMON = (
     "IND23 scoped RBAC synthetic runtime",
     "IND24 zero trust tenant lifecycle runtime",
     "Verify repository remains unchanged",
+    "IND30-B SBOM and targeted static policy",
 )
 _REQUIRED = {
     "Regression (windows-2025)": _COMMON + ("Dependency and Git secret audit (Windows)",),

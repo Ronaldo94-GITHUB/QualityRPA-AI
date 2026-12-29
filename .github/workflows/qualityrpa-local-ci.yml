@@ -51,13 +51,17 @@ jobs:
           "${{ matrix.python }}" -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: -r requirements.txt -c ci/constraints.txt
           "${{ matrix.python }}" -m pip check
           "${{ matrix.python }}" -m pip list --format=freeze
+      - name: IND30-B SBOM and targeted static policy
+        if: github.ref == 'refs/heads/security/qualityrpa-ind27a-audit-integrity'
+        run: |
+          "${{ matrix.python }}" scripts/ci_supply_chain.py
       - name: IND26 encrypted synthetic vault
         if: (github.ref == 'refs/heads/development/qualityrpa-v3' || github.ref == 'refs/heads/security/qualityrpa-ind27a-audit-integrity')
         run: '"${{ matrix.python }}" -m pytest tests/test_secret_vault.py -q'
       - name: IND27-30 integrated security candidate
         if: github.ref == 'refs/heads/security/qualityrpa-ind27a-audit-integrity'
         run: |
-          "${{ matrix.python }}" -m pytest tests/test_audit_integrity.py tests/test_identity_audit_chain.py tests/test_provider_policy.py tests/test_ai_secure_boundary.py tests/test_privacy_controls.py tests/test_recovery_drill.py tests/test_security_release_gate.py -q
+          "${{ matrix.python }}" -m pytest tests/test_audit_integrity.py tests/test_identity_audit_chain.py tests/test_provider_policy.py tests/test_ai_secure_boundary.py tests/test_privacy_controls.py tests/test_recovery_drill.py tests/test_security_release_gate.py tests/test_ci_supply_chain.py -q
       - name: Syntax and integrated regression
         run: |
           "${{ matrix.python }}" -m compileall -q app scripts tests
