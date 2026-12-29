@@ -5,6 +5,7 @@ on:
     branches:
       - development/qualityrpa-v2
       - development/qualityrpa-v3
+      - security/qualityrpa-ind27a-audit-integrity
 
 permissions:
   contents: read
@@ -51,32 +52,36 @@ jobs:
           "${{ matrix.python }}" -m pip check
           "${{ matrix.python }}" -m pip list --format=freeze
       - name: IND26 encrypted synthetic vault
-        if: github.ref == 'refs/heads/development/qualityrpa-v3'
+        if: (github.ref == 'refs/heads/development/qualityrpa-v3' || github.ref == 'refs/heads/security/qualityrpa-ind27a-audit-integrity')
         run: '"${{ matrix.python }}" -m pytest tests/test_secret_vault.py -q'
+      - name: IND27-30 integrated security candidate
+        if: github.ref == 'refs/heads/security/qualityrpa-ind27a-audit-integrity'
+        run: |
+          "${{ matrix.python }}" -m pytest tests/test_audit_integrity.py tests/test_identity_audit_chain.py tests/test_provider_policy.py tests/test_ai_secure_boundary.py tests/test_privacy_controls.py tests/test_recovery_drill.py tests/test_security_release_gate.py -q
       - name: Syntax and integrated regression
         run: |
           "${{ matrix.python }}" -m compileall -q app scripts tests
           "${{ matrix.python }}" -m pytest tests -q
       - name: IND21 frontend fixture regression
-        if: github.ref == 'refs/heads/development/qualityrpa-v3'
+        if: (github.ref == 'refs/heads/development/qualityrpa-v3' || github.ref == 'refs/heads/security/qualityrpa-ind27a-audit-integrity')
         run: node scripts/portal_frontend_smoke.js
       - name: Real loopback runtime smoke test
         run: |
           "${{ matrix.python }}" scripts/ci_runtime_smoke.py
       - name: IND22 isolated identity loopback
-        if: github.ref == 'refs/heads/development/qualityrpa-v3'
+        if: (github.ref == 'refs/heads/development/qualityrpa-v3' || github.ref == 'refs/heads/security/qualityrpa-ind27a-audit-integrity')
         run: |
           "${{ matrix.python }}" scripts/ci_identity_smoke.py
       - name: IND22-B TOTP and offline recovery runtime
-        if: github.ref == 'refs/heads/development/qualityrpa-v3'
+        if: (github.ref == 'refs/heads/development/qualityrpa-v3' || github.ref == 'refs/heads/security/qualityrpa-ind27a-audit-integrity')
         run: |
           "${{ matrix.python }}" scripts/ci_mfa_smoke.py
       - name: IND23 scoped RBAC synthetic runtime
-        if: github.ref == 'refs/heads/development/qualityrpa-v3'
+        if: (github.ref == 'refs/heads/development/qualityrpa-v3' || github.ref == 'refs/heads/security/qualityrpa-ind27a-audit-integrity')
         run: |
           "${{ matrix.python }}" scripts/ci_rbac_smoke.py
       - name: IND24 zero trust tenant lifecycle runtime
-        if: github.ref == 'refs/heads/development/qualityrpa-v3'
+        if: (github.ref == 'refs/heads/development/qualityrpa-v3' || github.ref == 'refs/heads/security/qualityrpa-ind27a-audit-integrity')
         run: |
           "${{ matrix.python }}" scripts/ci_zero_trust_smoke.py
       - name: Dependency and Git secret audit (Windows)
@@ -90,7 +95,7 @@ jobs:
 
   postgres-rls:
     name: IND25 disposable PostgreSQL RLS
-    if: github.ref == 'refs/heads/development/qualityrpa-v3'
+    if: (github.ref == 'refs/heads/development/qualityrpa-v3' || github.ref == 'refs/heads/security/qualityrpa-ind27a-audit-integrity')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
