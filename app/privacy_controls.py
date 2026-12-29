@@ -43,24 +43,24 @@ def _privacy_event(tenant, user, event, at):
     _guard_event(tenant, user, event, at)
 
 
+def _configure_privacy(db, mfa, active, instance):
+    _configure_audited(db, mfa, active, instance)
+    db.execute("""CREATE TABLE privacy_preferences (
+        tenant TEXT NOT NULL, username TEXT NOT NULL,
+        locale TEXT NOT NULL CHECK(locale IN ('pt-BR','en-US')),
+        layout TEXT NOT NULL CHECK(layout IN ('padrao','compacto')),
+        updated INTEGER NOT NULL, expires INTEGER NOT NULL,
+        saved_event INTEGER NOT NULL REFERENCES identity_audit(id),
+        tag TEXT NOT NULL, PRIMARY KEY (tenant,username),
+        FOREIGN KEY (tenant,username) REFERENCES identities(tenant,username))""")
+
+
 def initialize_privacy(path, mfa, ring, active, audit_key):
     """New disposable schema, no adoption/migration of any operational data."""
     _check_key(mfa, ring, audit_key)
     ring.get(active)
     instance = secrets.token_hex(16)
-
-    def configure(db):
-        _configure_audited(db, mfa, active, instance)
-        db.execute("""CREATE TABLE privacy_preferences (
-            tenant TEXT NOT NULL, username TEXT NOT NULL,
-            locale TEXT NOT NULL CHECK(locale IN ('pt-BR','en-US')),
-            layout TEXT NOT NULL CHECK(layout IN ('padrao','compacto')),
-            updated INTEGER NOT NULL, expires INTEGER NOT NULL,
-            saved_event INTEGER NOT NULL REFERENCES identity_audit(id),
-            tag TEXT NOT NULL, PRIMARY KEY (tenant,username),
-            FOREIGN KEY (tenant,username) REFERENCES identities(tenant,username))""")
-
-    _initialize(path, SCHEMA, configure)
+    _initialize(path, SCHEMA, lambda db: _configure_privacy(db, mfa, active, instance))
     return Checkpoint(instance, 0, _sign(audit_key, b"genesis", [instance], domain=DOMAIN))
 
 
