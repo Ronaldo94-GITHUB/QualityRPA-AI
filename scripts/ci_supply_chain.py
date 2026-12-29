@@ -3,7 +3,7 @@ import ast
 import hashlib
 import importlib.metadata as metadata
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
@@ -159,20 +159,53 @@ def git(repo, *args):
     return result.stdout
 
 
+def tracked_python_paths(raw):
+    entries = []
+    for row in raw.decode("utf-8").split("\0"):
+        if not row:
+            continue
+        info, sep, relative = row.partition("\t")
+        if not sep:
+            raise EvidenceError("INVALID_INDEX_ENTRY")
+        if not relative.endswith(".py"):
+            continue
+        fields = info.split(" ")
+        if (len(fields) != 3 or fields[0] not in {"100644", "100755"}
+                or not SHA.fullmatch(fields[1]) or fields[2] != "0"):
+            raise EvidenceError("UNSUPPORTED_INDEX_MODE")
+        parts = relative.split("/")
+        if (not re.fullmatch(r"(app|scripts)/[A-Za-z0-9_./-]+\.py", relative)
+                or any(part in {"", ".", ".."} for part in parts)
+                or str(PurePosixPath(relative)) != relative):
+            raise EvidenceError("UNSAFE_SOURCE_PATH")
+        entries.append(relative)
+    if not entries or len(entries) > MAX_FILES or len(set(entries)) != len(entries):
+        raise EvidenceError("INVALID_SCAN_SCOPE")
+    return sorted(entries)
+
+
 def audit_repo(repo):
+    # Windows temporary directories may use an 8.3 alias. Compare canonical
+    # root and canonical children, while preserving index/type/path checks.
+    repo = Path(repo).resolve(strict=True)
+    top = Path(git(repo, "rev-parse", "--show-toplevel").decode("utf-8").strip()).resolve(strict=True)
+    if repo != top:
+        raise EvidenceError("NOT_REPOSITORY_ROOT")
     head = git(repo, "rev-parse", "HEAD").decode("ascii").strip()
     if not SHA.fullmatch(head) or git(repo, "status", "--porcelain"):
         raise EvidenceError("DIRTY_OR_INVALID_REPOSITORY")
-    paths = git(repo, "ls-files", "-z", "--", "app", "scripts").decode("utf-8").split("\0")
-    paths = sorted(p for p in paths if p.endswith(".py"))
-    if not paths or len(paths) > MAX_FILES or len(set(paths)) != len(paths):
-        raise EvidenceError("INVALID_SCAN_SCOPE")
+    paths = tracked_python_paths(git(repo, "ls-files", "--stage", "-z", "--", "app", "scripts"))
     findings = []
     manifest = []
     for relative in paths:
         path = repo / relative
-        if not re.fullmatch(r"(app|scripts)/[A-Za-z0-9_./-]+\.py", relative) or not path.resolve().is_relative_to(repo) or path.is_symlink() or not path.is_file():
+        if not path.resolve(strict=True).is_relative_to(repo) or not path.is_file():
             raise EvidenceError("UNSAFE_SOURCE_PATH")
+        current = repo
+        for part in PurePosixPath(relative).parts:
+            current = current / part
+            if current.is_symlink() or current.is_junction():
+                raise EvidenceError("UNSAFE_SOURCE_PATH")
         if path.stat().st_size > MAX_SOURCE:
             raise EvidenceError("SOURCE_LIMIT")
         data = path.read_bytes()

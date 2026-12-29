@@ -32,6 +32,7 @@ jobs:
         shell: bash
     steps:
       - name: Checkout full history, read only
+        id: checkout_project
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -47,6 +48,7 @@ jobs:
           "${{ matrix.python }}" -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps --require-hashes -r ci/pip-bootstrap.txt
           "${{ matrix.python }}" -m pip --version
       - name: Install audited dependency versions
+        id: project_deps
         run: |
           "${{ matrix.python }}" -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: -r requirements.txt -c ci/constraints.txt
           "${{ matrix.python }}" -m pip check
@@ -61,7 +63,7 @@ jobs:
       - name: IND27-30 integrated security candidate
         if: github.ref == 'refs/heads/security/qualityrpa-ind27a-audit-integrity'
         run: |
-          "${{ matrix.python }}" -m pytest tests/test_audit_integrity.py tests/test_identity_audit_chain.py tests/test_provider_policy.py tests/test_ai_secure_boundary.py tests/test_privacy_controls.py tests/test_recovery_drill.py tests/test_security_release_gate.py tests/test_ci_supply_chain.py -q
+          "${{ matrix.python }}" -m pytest tests/test_audit_integrity.py tests/test_identity_audit_chain.py tests/test_provider_policy.py tests/test_ai_secure_boundary.py tests/test_privacy_controls.py tests/test_recovery_drill.py tests/test_security_release_gate.py tests/test_ci_supply_chain.py tests/test_ind30c_boundary_matrix.py tests/test_security_audit_reporting.py -q
       - name: Syntax and integrated regression
         run: |
           "${{ matrix.python }}" -m compileall -q app scripts tests
@@ -89,10 +91,11 @@ jobs:
         run: |
           "${{ matrix.python }}" scripts/ci_zero_trust_smoke.py
       - name: Dependency and Git secret audit (Windows)
-        if: matrix.os == 'windows-2025'
+        if: matrix.os == 'windows-2025' && (success() || (!cancelled() && github.ref == 'refs/heads/security/qualityrpa-ind27a-audit-integrity' && steps.project_deps.outcome == 'success'))
         run: |
           "${{ matrix.python }}" scripts/local_security_audit.py
       - name: Verify repository remains unchanged
+        if: success() || (!cancelled() && github.ref == 'refs/heads/security/qualityrpa-ind27a-audit-integrity' && steps.checkout_project.outcome == 'success')
         run: |
           test -z "$(git status --porcelain)"
           echo 'PRODUCTION_PROMOTION=BLOCKED'

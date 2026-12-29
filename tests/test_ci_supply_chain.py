@@ -3,7 +3,7 @@ import subprocess
 import unittest
 from pathlib import Path
 from scripts.ci_supply_chain import (
-    EvidenceError, inventory, requirements_from_text, scan_source, audit_repo,
+    EvidenceError, inventory, requirements_from_text, scan_source, audit_repo, tracked_python_paths,
 )
 
 
@@ -104,6 +104,19 @@ class SupplyChainTest(unittest.TestCase):
     def test_ast_no_source_exposure(self):
         self.assertEqual(scan_source("eval('private-marker')"), [{"rule":"DYNAMIC_CODE","line":1}])
 
+    def test_index_modes_and_traversal(self):
+        def entry(mode, path, stage="0"):
+            return f"{mode} {'a'*40} {stage}\t{path}\0".encode()
+        self.assertEqual(tracked_python_paths(entry("100644", "app/a.py")), ["app/a.py"])
+        for mode, path, stage in [
+            ("120000", "app/link.py", "0"),
+            ("160000", "app/sub.py", "0"),
+            ("100644", "app/../outside.py", "0"),
+            ("100644", "app/a.py", "1"),
+        ]:
+            with self.subTest(mode=mode, path=path, stage=stage), self.assertRaises(EvidenceError):
+                tracked_python_paths(entry(mode, path, stage))
+
     def test_real_git_scope_and_dirty_rejection(self):
         with tempfile.TemporaryDirectory() as temp:
             repo = Path(temp)
@@ -118,6 +131,10 @@ class SupplyChainTest(unittest.TestCase):
             self.assertEqual(len(head), 40)
             self.assertEqual(report["files_scanned"], 1)
             self.assertEqual(report["status"], "PASS")
+            alias_head, alias_report = audit_repo(repo / "app" / "..")
+            self.assertEqual((alias_head, alias_report), (head, report))
+            with self.assertRaisesRegex(EvidenceError, "NOT_REPOSITORY_ROOT"):
+                audit_repo(repo / "app")
             (repo/"app"/"a.py").write_text("eval('1')\n", encoding="utf-8")
             with self.assertRaises(EvidenceError):
                 audit_repo(repo)
