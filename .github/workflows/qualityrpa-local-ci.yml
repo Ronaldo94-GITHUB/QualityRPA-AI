@@ -63,7 +63,7 @@ jobs:
       - name: IND27-30 integrated security candidate
         if: github.ref == 'refs/heads/security/qualityrpa-ind27a-audit-integrity'
         run: |
-          "${{ matrix.python }}" -m pytest tests/test_audit_integrity.py tests/test_identity_audit_chain.py tests/test_provider_policy.py tests/test_ai_secure_boundary.py tests/test_privacy_controls.py tests/test_recovery_drill.py tests/test_security_release_gate.py tests/test_ci_supply_chain.py tests/test_ind30c_boundary_matrix.py tests/test_security_audit_reporting.py tests/test_security_evidence.py -q
+          "${{ matrix.python }}" -m pytest tests/test_audit_integrity.py tests/test_identity_audit_chain.py tests/test_provider_policy.py tests/test_ai_secure_boundary.py tests/test_privacy_controls.py tests/test_recovery_drill.py tests/test_security_release_gate.py tests/test_ci_supply_chain.py tests/test_ind30c_boundary_matrix.py tests/test_security_audit_reporting.py tests/test_security_evidence.py tests/test_commercial_readiness.py -q
       - name: Syntax and integrated regression
         run: |
           "${{ matrix.python }}" -m compileall -q app scripts tests
