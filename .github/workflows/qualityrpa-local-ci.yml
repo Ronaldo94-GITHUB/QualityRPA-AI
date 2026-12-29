@@ -50,6 +50,9 @@ jobs:
           "${{ matrix.python }}" -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: -r requirements.txt -c ci/constraints.txt
           "${{ matrix.python }}" -m pip check
           "${{ matrix.python }}" -m pip list --format=freeze
+      - name: IND26 encrypted synthetic vault
+        if: github.ref == 'refs/heads/development/qualityrpa-v3'
+        run: '"${{ matrix.python }}" -m pytest tests/test_secret_vault.py -q'
       - name: Syntax and integrated regression
         run: |
           "${{ matrix.python }}" -m compileall -q app scripts tests

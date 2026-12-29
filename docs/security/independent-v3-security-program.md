@@ -94,10 +94,10 @@ CI on Windows/Linux and dependency/secret scanners without findings.
 | 17 | CSRF/SSRF | P: no cookies, same-origin checks and no pilot egress; broader review pending |
 | 18 | Per-resource authorisation | P: identity + 28 explicitly granted modules, synthetic records only; real business routes blocked |
 | 19 | Replay/idempotency | E/P: existing simulations and consumed login codes |
-| 20 | Key/credential rotation | P: offline password/code rotation and revocation; managed secrets pending |
+| 20 | Key/credential rotation | P: offline password/code rotation, synthetic credential and encryption-key rotation in IND26; external custody pending |
 | 21 | Multi-tenant isolation | P: explicit tenant registry and lifecycle revocation; separate PostgreSQL RLS candidate in disposable CI; legacy APIs blocked |
-| 22 | Secret management and PostgreSQL RLS | P: new PostgreSQL synthetic schema and per-tenant login + RLS candidate; operational migration and managed secrets pending |
-| 23 | AI provider controls / data encryption | E/P: external provider disabled, encryption at rest and provider policies pending |
+| 22 | Secret management and PostgreSQL RLS | P: disposable PostgreSQL RLS; separate IND26 AES-GCM synthetic vault, POSIX key custody; managed secrets and operational migration pending |
+| 23 | AI provider controls / data encryption | E/P: external provider disabled; AES-GCM encryption in synthetic vault only; operational data encryption and provider policies pending |
 | 24 | Human approval (financial/industrial) | E: simulated workflows only, no real execution |
 | 25 | Audit and traceability | E/P: separate local logs, identity transactional audit; immutable remote audit pending |
 | 26 | Personal data export | F: real data forbidden in pilot |
@@ -127,7 +127,8 @@ confidential document isolation and fail-closed automation kill switch.
 - IND23: six-role RBAC with explicit grants for 28 modules, 200 classified legacy route/method pairs and a synthetic workflow boundary; legacy business data access remains blocked. See [RBAC pilot](ind23-rbac-pilot.md).
 - IND24: explicit tenant registry, suspension/resume/terminal retirement with session revocation and per-session tenant/MFA verification in separate schema 4. See [Zero Trust pilot](ind24-zero-trust-pilot.md).
 - IND25: dedicated disposable PostgreSQL schema with forced RLS, authenticated per-tenant login plus transaction-local context, SQL runtime isolation tests in CI. See [PostgreSQL RLS pilot](ind25-postgres-rls.md). Application adapter, operational migrations and per-endpoint isolation remain gated.
-- IND26–29: secrets, audit, provider isolation, privacy operations, integrations,
+- IND26: separate offline schema 5 for synthetic-only credentials, per-tenant/purpose AES-256-GCM, explicit versioned key custody and transactional rotation. See [vault pilot](ind26-secret-vault.md). No service credentials or API routes mounted.
+- IND27–29: audit, provider isolation, privacy operations, integrations,
   observability, backups and rollback. No external provider activation.
 - IND30–31: threat-model review, ASVS traceability, independent security
   testing, staging TLS and release gate. Production requires explicit approval.

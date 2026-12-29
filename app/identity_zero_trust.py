@@ -16,36 +16,37 @@ TRANSITIONS = {
 }
 
 
+def _configure_zero_trust(db, master):
+    _configure_rbac(db, master)
+    db.execute("""CREATE TABLE tenants (
+        tenant TEXT PRIMARY KEY NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('active','suspended','retired')),
+        generation INTEGER NOT NULL CHECK(generation>=1),
+        created INTEGER NOT NULL, updated INTEGER NOT NULL
+    )""")
+    # Database-side identity registry constraints complement (not replace)
+    # per-operation authorisation. Existing composite FKs cover child rows.
+    db.execute("""CREATE TRIGGER identity_tenant_required
+        BEFORE INSERT ON identities WHEN NOT EXISTS (
+            SELECT 1 FROM tenants WHERE tenant=NEW.tenant AND status='active')
+        BEGIN SELECT RAISE(ABORT,'Tenant not available'); END""")
+    db.execute("""CREATE TRIGGER identity_tenant_immutable
+        BEFORE UPDATE OF tenant ON identities WHEN NEW.tenant<>OLD.tenant
+        BEGIN SELECT RAISE(ABORT,'Tenant immutable'); END""")
+    db.execute("""CREATE TRIGGER tenant_no_delete
+        BEFORE DELETE ON tenants
+        BEGIN SELECT RAISE(ABORT,'Tenant lifecycle required'); END""")
+    db.execute("""CREATE TRIGGER tenant_identifier_immutable
+        BEFORE UPDATE OF tenant ON tenants WHEN NEW.tenant<>OLD.tenant
+        BEGIN SELECT RAISE(ABORT,'Tenant immutable'); END""")
+    db.execute("""CREATE TRIGGER tenant_retired_terminal
+        BEFORE UPDATE OF status ON tenants WHEN OLD.status='retired' AND NEW.status<>'retired'
+        BEGIN SELECT RAISE(ABORT,'Tenant retired'); END""")
+
+
 def initialize_zero_trust(path, master):
     _master_ok(master)
-
-    def configure(db):
-        _configure_rbac(db, master)
-        db.execute("""CREATE TABLE tenants (
-            tenant TEXT PRIMARY KEY NOT NULL,
-            status TEXT NOT NULL CHECK(status IN ('active','suspended','retired')),
-            generation INTEGER NOT NULL CHECK(generation>=1),
-            created INTEGER NOT NULL, updated INTEGER NOT NULL
-        )""")
-        # Database-side identity registry constraints complement (not replace)
-        # per-operation authorisation. Existing composite FKs cover child rows.
-        db.execute("""CREATE TRIGGER identity_tenant_required
-            BEFORE INSERT ON identities WHEN NOT EXISTS (
-                SELECT 1 FROM tenants WHERE tenant=NEW.tenant AND status='active')
-            BEGIN SELECT RAISE(ABORT,'Tenant not available'); END""")
-        db.execute("""CREATE TRIGGER identity_tenant_immutable
-            BEFORE UPDATE OF tenant ON identities WHEN NEW.tenant<>OLD.tenant
-            BEGIN SELECT RAISE(ABORT,'Tenant immutable'); END""")
-        db.execute("""CREATE TRIGGER tenant_no_delete
-            BEFORE DELETE ON tenants
-            BEGIN SELECT RAISE(ABORT,'Tenant lifecycle required'); END""")
-        db.execute("""CREATE TRIGGER tenant_identifier_immutable
-            BEFORE UPDATE OF tenant ON tenants WHEN NEW.tenant<>OLD.tenant
-            BEGIN SELECT RAISE(ABORT,'Tenant immutable'); END""")
-        db.execute("""CREATE TRIGGER tenant_retired_terminal
-            BEFORE UPDATE OF status ON tenants WHEN OLD.status='retired' AND NEW.status<>'retired'
-            BEGIN SELECT RAISE(ABORT,'Tenant retired'); END""")
-    _initialize(path, ZT_SCHEMA, configure)
+    _initialize(path, ZT_SCHEMA, lambda db: _configure_zero_trust(db, master))
 
 
 class ZeroTrustStore(RBACStore):
