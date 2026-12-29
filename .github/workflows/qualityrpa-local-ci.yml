@@ -84,3 +84,20 @@ jobs:
         run: |
           test -z "$(git status --porcelain)"
           echo 'PRODUCTION_PROMOTION=BLOCKED'
+
+  postgres-rls:
+    name: IND25 disposable PostgreSQL RLS
+    if: github.ref == 'refs/heads/development/qualityrpa-v3'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout synthetic migration and tests
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Real PostgreSQL isolation (private local socket only)
+        run: python3 scripts/ci_postgres_rls.py
+      - name: Verify repository remains unchanged
+        run: |
+          test -z "$(git status --porcelain)"
+          echo 'PRODUCTION_PROMOTION=BLOCKED'

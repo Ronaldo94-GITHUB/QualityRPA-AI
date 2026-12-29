@@ -95,8 +95,8 @@ CI on Windows/Linux and dependency/secret scanners without findings.
 | 18 | Per-resource authorisation | P: identity + 28 explicitly granted modules, synthetic records only; real business routes blocked |
 | 19 | Replay/idempotency | E/P: existing simulations and consumed login codes |
 | 20 | Key/credential rotation | P: offline password/code rotation and revocation; managed secrets pending |
-| 21 | Multi-tenant isolation | P: explicit tenant registry, lifecycle revocation and synthetic scoped records; legacy APIs blocked; real RLS pending |
-| 22 | Secret management and PostgreSQL RLS | P: no secrets in Git/identity plaintext; DB migration and managed secrets pending |
+| 21 | Multi-tenant isolation | P: explicit tenant registry and lifecycle revocation; separate PostgreSQL RLS candidate in disposable CI; legacy APIs blocked |
+| 22 | Secret management and PostgreSQL RLS | P: new PostgreSQL synthetic schema and per-tenant login + RLS candidate; operational migration and managed secrets pending |
 | 23 | AI provider controls / data encryption | E/P: external provider disabled, encryption at rest and provider policies pending |
 | 24 | Human approval (financial/industrial) | E: simulated workflows only, no real execution |
 | 25 | Audit and traceability | E/P: separate local logs, identity transactional audit; immutable remote audit pending |
@@ -126,8 +126,7 @@ confidential document isolation and fail-closed automation kill switch.
 - IND22-B: TOTP and offline recovery candidate implemented; separate schema, CI and visual/device verification pending. See [MFA pilot](ind22b-mfa-pilot.md).
 - IND23: six-role RBAC with explicit grants for 28 modules, 200 classified legacy route/method pairs and a synthetic workflow boundary; legacy business data access remains blocked. See [RBAC pilot](ind23-rbac-pilot.md).
 - IND24: explicit tenant registry, suspension/resume/terminal retirement with session revocation and per-session tenant/MFA verification in separate schema 4. See [Zero Trust pilot](ind24-zero-trust-pilot.md).
-- IND25: PostgreSQL migrations on disposable databases, tenant context,
-  RLS and mandatory cross-tenant denial for every migrated business endpoint.
+- IND25: dedicated disposable PostgreSQL schema with forced RLS, authenticated per-tenant login plus transaction-local context, SQL runtime isolation tests in CI. See [PostgreSQL RLS pilot](ind25-postgres-rls.md). Application adapter, operational migrations and per-endpoint isolation remain gated.
 - IND26–29: secrets, audit, provider isolation, privacy operations, integrations,
   observability, backups and rollback. No external provider activation.
 - IND30–31: threat-model review, ASVS traceability, independent security
