@@ -33,9 +33,9 @@ HEX = re.compile(r"[a-f0-9]{64}")
 INSTANCE = re.compile(r"[a-f0-9]{32}")
 
 
-def _sign(key, label, values):
+def _sign(key, label, values, *, domain=DOMAIN):
     data = json.dumps(values, ensure_ascii=True, separators=(",", ":")).encode("ascii")
-    return hmac.new(key, DOMAIN + b"/" + label + b"/" + data,
+    return hmac.new(key, domain + b"/" + label + b"/" + data,
                     hashlib.sha256).hexdigest()
 
 
@@ -76,21 +76,22 @@ def _event(tenant, user, event, timestamp):
         raise Unavailable()
 
 
+def _configure_audited(db, mfa, active, instance):
+    _configure(db, mfa, active)
+    db.execute("CREATE TABLE audit_chain_meta (id INTEGER PRIMARY KEY CHECK(id=1), instance TEXT NOT NULL)")
+    db.execute("""CREATE TABLE audit_chain_tags (
+        id INTEGER PRIMARY KEY REFERENCES identity_audit(id),
+        previous TEXT NOT NULL, tag TEXT NOT NULL)""")
+    db.execute("INSERT INTO audit_chain_meta VALUES(1,?)", (instance,))
+
+
 def initialize_audited_vault(path, mfa, ring, active, audit_key):
     """Explicitly initialise a new disposable schema; no migration or HTTP."""
     _check_key(mfa, ring, audit_key)
     ring.get(active)
     instance = secrets.token_hex(16)
 
-    def configure(db):
-        _configure(db, mfa, active)
-        db.execute("CREATE TABLE audit_chain_meta (id INTEGER PRIMARY KEY CHECK(id=1), instance TEXT NOT NULL)")
-        db.execute("""CREATE TABLE audit_chain_tags (
-            id INTEGER PRIMARY KEY REFERENCES identity_audit(id),
-            previous TEXT NOT NULL, tag TEXT NOT NULL)""")
-        db.execute("INSERT INTO audit_chain_meta VALUES(1,?)", (instance,))
-
-    _initialize(path, SCHEMA, configure)
+    _initialize(path, SCHEMA, lambda db: _configure_audited(db, mfa, active, instance))
     return Checkpoint(instance, 0, _sign(audit_key, b"genesis", [instance]))
 
 
@@ -103,6 +104,8 @@ class AuditedVaultStore(VaultStore):
 
     schema_version = SCHEMA
     tables = TABLES
+    _validate_audit_event = staticmethod(_event)
+    audit_domain = DOMAIN
 
     def __init__(self, path, mfa, ring, audit_key, anchor, **kwargs):
         _check_key(mfa, ring, audit_key)
@@ -133,7 +136,7 @@ class AuditedVaultStore(VaultStore):
         if db.execute("SELECT count(*) FROM identity_audit").fetchone()[0] != db.execute(
                 "SELECT count(*) FROM audit_chain_tags").fetchone()[0]:
             raise Unavailable()
-        head = _sign(self._audit_key, b"genesis", [instance])
+        head = _sign(self._audit_key, b"genesis", [instance], domain=self.audit_domain)
         count = 0
         for row in db.execute("""SELECT a.id,a.at,a.tenant,a.username,a.event,t.previous,t.tag
                 FROM identity_audit a LEFT JOIN audit_chain_tags t ON t.id=a.id ORDER BY a.id"""):
@@ -141,8 +144,8 @@ class AuditedVaultStore(VaultStore):
             count += 1
             if count > MAX_EVENTS or seq != count or prev != head or not isinstance(tag, str) or not HEX.fullmatch(tag):
                 raise Unavailable()
-            _event(tenant, user, event, at)
-            expected = _sign(self._audit_key, b"event", [instance, seq, at, tenant, user, event, prev])
+            self._validate_audit_event(tenant, user, event, at)
+            expected = _sign(self._audit_key, b"event", [instance, seq, at, tenant, user, event, prev], domain=self.audit_domain)
             if not hmac.compare_digest(expected, tag):
                 raise Unavailable()
             head = tag
@@ -173,13 +176,13 @@ class AuditedVaultStore(VaultStore):
     def _audit(self, db, now, tenant, user, event):
         # Override retention pruning: the chain is append-only and bounded.
         # Unknown event formats break the operation instead of logging free text.
-        _event(tenant, user, event, now)
+        self._validate_audit_event(tenant, user, event, now)
         current = self._pending
         if current is None or current.count >= MAX_EVENTS:
             raise Unavailable()
         seq = current.count + 1
         tag = _sign(self._audit_key, b"event",
-                    [current.instance, seq, now, tenant, user, event, current.head])
+                    [current.instance, seq, now, tenant, user, event, current.head], domain=self.audit_domain)
         db.execute("INSERT INTO identity_audit(id,at,tenant,username,event) VALUES(?,?,?,?,?)",
                    (seq, now, tenant, user, event))
         db.execute("INSERT INTO audit_chain_tags VALUES(?,?,?)", (seq, current.head, tag))
