@@ -1,7 +1,7 @@
 import copy
 import unittest
 from app.security_release_gate import (
-    evaluate, REPOSITORY, WORKFLOW_ID, CANDIDATE_REF, _REQUIRED, _SCANNER,
+    evaluate, REPOSITORY, WORKFLOW_ID, CANDIDATE_REF, IND31_REF, _REQUIRED, _SCANNER,
 )
 
 SHA = "a" * 40
@@ -12,6 +12,7 @@ class SecurityReleaseGateTest(unittest.TestCase):
         self.data = dict(expected_sha=SHA, observed_sha=SHA, repository=REPOSITORY,
                          ref=CANDIDATE_REF, event="push",
                          run=dict(id=17, workflow_id=WORKFLOW_ID, status="completed",
+                                  head_sha=SHA, head_branch=CANDIDATE_REF.removeprefix("refs/heads/"), event="push",
                                   conclusion="success"),
                          jobs=[dict(name=name, id=i, run_id=17, status="completed",
                                     conclusion="success",
@@ -48,6 +49,41 @@ class SecurityReleaseGateTest(unittest.TestCase):
     def test_wrong_branch(self):
         self.data["ref"] = "refs/heads/development/qualityrpa-v3"
         self.check_block("CANDIDATE_SCOPE_MISMATCH")
+
+    def test_ind31_requires_explicit_expected_ref(self):
+        self.data["ref"] = IND31_REF
+        self.data["run"]["head_branch"] = IND31_REF.removeprefix("refs/heads/")
+        self.check_block("CANDIDATE_SCOPE_MISMATCH")
+        self.data["expected_ref"] = IND31_REF
+        self.assertEqual(evaluate(**self.data).status, "HUMAN_REVIEW_REQUIRED")
+
+    def test_ind31_cannot_skip_scanner(self):
+        self.data.update(ref=IND31_REF, expected_ref=IND31_REF)
+        self.data["run"]["head_branch"] = IND31_REF.removeprefix("refs/heads/")
+        step = next(s for s in self.data["jobs"][0]["steps"] if s["name"] == _SCANNER)
+        step["conclusion"] = "skipped"
+        self.check_block("SECRET_DEPENDENCY_SCAN_NOT_SUCCESSFUL")
+
+    def test_unreviewed_expected_ref(self):
+        self.data.update(ref="refs/heads/main", expected_ref="refs/heads/main")
+        self.data["run"]["head_branch"] = "main"
+        self.check_block("CANDIDATE_SCOPE_MISMATCH")
+
+    def test_run_head_mismatch(self):
+        self.data["run"]["head_sha"] = "b" * 40
+        self.check_block("CI_RUN_CANDIDATE_MISMATCH")
+
+    def test_run_branch_mismatch(self):
+        self.data["run"]["head_branch"] = "main"
+        self.check_block("CI_RUN_CANDIDATE_MISMATCH")
+
+    def test_run_event_mismatch(self):
+        self.data["run"]["event"] = "workflow_dispatch"
+        self.check_block("CI_RUN_CANDIDATE_MISMATCH")
+
+    def test_missing_run_head_metadata(self):
+        del self.data["run"]["head_sha"]
+        self.check_block("CI_RUN_CANDIDATE_MISMATCH")
 
     def test_wrong_event(self):
         self.data["event"] = "pull_request_target"

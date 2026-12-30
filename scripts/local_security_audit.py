@@ -28,7 +28,7 @@ GITLEAKS_URL = (
 FINDINGS_EXIT = 7
 EXPECTED_BRANCHES = {
     "development/qualityrpa-v2", "development/qualityrpa-v3",
-    "security/qualityrpa-ind27a-audit-integrity",
+    "security/qualityrpa-ind27a-audit-integrity", "security/qualityrpa-ind31a-prep",
 }
 
 

@@ -5,6 +5,8 @@ import re
 REPOSITORY = "Ronaldo94-GITHUB/QualityRPA-AI"
 WORKFLOW_ID = 469608426
 CANDIDATE_REF = "refs/heads/security/qualityrpa-ind27a-audit-integrity"
+IND31_REF = "refs/heads/security/qualityrpa-ind31a-prep"
+REVIEW_REFS = (CANDIDATE_REF, IND31_REF)
 _SHA = re.compile(r"[0-9a-f]{40}")
 _COMMON = (
     "Checkout full history, read only",
@@ -67,7 +69,7 @@ def _indexed(items, maximum):
     return indexed
 
 
-def evaluate(*, expected_sha, observed_sha, repository, ref, event, run, jobs):
+def evaluate(*, expected_sha, observed_sha, repository, ref, event, run, jobs, expected_ref=CANDIDATE_REF):
     """Evaluate metadata supplied by a trusted, independent CI collector.
 
     observed_sha must be the exact SHA queried via GitHub, not the baseline;
@@ -79,12 +81,16 @@ def evaluate(*, expected_sha, observed_sha, repository, ref, event, run, jobs):
     reasons = []
     if not sha or not _sha(observed_sha) or observed_sha != expected_sha:
         reasons.append("CANDIDATE_SHA_MISMATCH")
-    if repository != REPOSITORY or ref != CANDIDATE_REF or event != "push":
+    if repository != REPOSITORY or expected_ref not in REVIEW_REFS or ref != expected_ref or event != "push":
         reasons.append("CANDIDATE_SCOPE_MISMATCH")
     if not isinstance(run, dict):
         return GateReport(sha, "BLOCKED", tuple(reasons + ["CI_RUN_MISSING"]))
     if not _positive_int(run.get("id")) or type(run.get("workflow_id")) is not int or run["workflow_id"] != WORKFLOW_ID:
         reasons.append("CI_WORKFLOW_MISMATCH")
+    if (run.get("head_sha") != expected_sha or not isinstance(expected_ref, str)
+            or run.get("head_branch") != expected_ref.removeprefix("refs/heads/")
+            or run.get("event") != event):
+        reasons.append("CI_RUN_CANDIDATE_MISMATCH")
     if run.get("status") != "completed" or run.get("conclusion") != "success":
         reasons.append("CI_RUN_NOT_SUCCESSFUL")
     # Bind jobs to the run where the source supplies this metadata. Missing

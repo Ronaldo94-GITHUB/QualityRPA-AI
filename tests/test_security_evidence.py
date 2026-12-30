@@ -129,6 +129,7 @@ class ReconciliationTest(unittest.TestCase):
         ci = dict(expected_sha=HEAD, observed_sha=HEAD, repository=REPOSITORY,
                   ref=CANDIDATE_REF, event="push",
                   run=dict(id=17, workflow_id=WORKFLOW_ID, status="completed",
+                           head_sha=HEAD, head_branch=CANDIDATE_REF.removeprefix("refs/heads/"), event="push",
                            conclusion="failure" if failed else "success"),
                   jobs=[dict(name=name, id=i, run_id=17, status="completed",
                              conclusion="success",
