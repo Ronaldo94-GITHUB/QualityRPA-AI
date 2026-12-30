@@ -1,4 +1,4 @@
-name: QualityRPA IND32 - disposable quality storage
+name: QualityRPA IND32 - disposable quality pilot
 
 on:
   push:
@@ -28,6 +28,35 @@ jobs:
           python3 -m unittest discover -s tests -p test_quality_storage_plan.py
       - name: Real private PostgreSQL storage lab
         run: python3 -m scripts.ci_quality_storage
+      - name: Verify repository remains unchanged
+        if: always()
+        run: |
+          test -z "$(git status --porcelain)"
+          echo 'STAGING_DEPLOYMENT=BLOCKED'
+          echo 'PRODUCTION_PROMOTION=BLOCKED'
+
+  quality-identity:
+    name: IND32 authenticated synthetic review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout read only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Configure Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12.10'
+      - name: Create disposable environment and install pinned dependencies
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps --require-hashes -r ci/pip-bootstrap.txt
+          .venv/bin/python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: -r requirements.txt -c ci/constraints.txt
+          .venv/bin/python -m pip check
+      - name: Synthetic MFA review and existing audit privacy regression
+        run: |
+          .venv/bin/python -m pytest tests/test_quality_review.py tests/test_identity_audit_chain.py tests/test_privacy_controls.py -q
       - name: Verify repository remains unchanged
         if: always()
         run: |
