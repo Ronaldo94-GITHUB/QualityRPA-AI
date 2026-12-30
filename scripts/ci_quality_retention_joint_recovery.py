@@ -1,0 +1,178 @@
+"""IND34-C3-B2: paired cold PostgreSQL + encrypted SQLite recovery lab."""
+import base64
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import secrets
+import sys
+import tempfile
+
+from app.identity import Unavailable
+from app.identity_mfa import STEP,totp_at
+from app.quality_retention_review import RetentionReviewStore,initialize_retention_review
+from app.quality_retention_recovery import capture,seal
+from app.quality_retention_backup import create_backup,write_bundle
+from app.quality_retention_joint_recovery import observe,seal_joint,verify_pair,reconcile_joint
+from app.secret_vault import KeyRing,key_id
+from scripts.ci_postgres_rls import BOOTSTRAP,Lab,TOKEN,pg_binaries
+from scripts.ci_quality_document_families import MIGRATIONS,create,decide,ident,tx
+from scripts.ci_quality_signed_families import B2
+from scripts.ci_quality_family_receipts import C2
+from scripts.ci_quality_document_retention_inventory import C2A
+from scripts.ci_quality_retention_review_postgres import C2B2
+from scripts.ci_quality_document_recovery import tree_manifest,copy_verified,verify_tree,start_existing
+from scripts.retention_inventory_reader import ROLES,RetentionSocketReader
+
+
+def manifest_digest(manifest):
+    return hashlib.sha256(json.dumps(manifest,sort_keys=True,separators=(",",":")).encode("ascii")).hexdigest()
+
+
+def run(root,bins):
+    a,b="DEMO-A","DEMO-B"
+    for name in ("source","restored","backup"):
+        (root/name).mkdir(mode=0o700)
+    source=Lab(root/"source",bins)
+    restored=Lab(root/"restored",bins)
+    backup=root/"backup"
+    passed=0
+    def check(label,ok):
+        nonlocal passed
+        if not ok:
+            raise RuntimeError("IND34C3B2_"+label+" failed")
+        passed+=1
+        print("IND34C3B2_"+label+"=PASS",flush=True)
+    def reject(label,fn):
+        try:
+            fn()
+        except Unavailable:
+            check(label,True)
+        else:
+            check(label,False)
+    try:
+        source.start()
+        source.migrate()
+        for flag,path in (*MIGRATIONS,("ind33b2b",B2),("ind33c2",C2),("ind34c2",C2A),("ind34c2b2",C2B2)):
+            source.sql(BOOTSTRAP,f"SET qualityrpa.{flag}_disposable='yes';\n"+path.read_text())
+        passwords={}
+        def fixture(t,statement,expected):
+            source.sql(BOOTSTRAP,tx(t,statement),expected=[expected])
+        def hold(expected,state):
+            return f"SELECT qrp_doc33.append_fixture_hold('{ident('R',1)}',{expected},'{state}')"
+        def policy(expected,days):
+            return f"SELECT qrp_doc33.append_fixture_policy({expected},{days},60,90)"
+        for t,r in ROLES.items():
+            password=secrets.token_urlsafe(32)
+            if not TOKEN.fullmatch(password):
+                raise RuntimeError("Invalid generated credential")
+            passwords[r]=password
+            source.credentials[r]=password
+            source.sql(BOOTSTRAP,f"ALTER ROLE {r} LOGIN PASSWORD '{password}'; "
+                       f"INSERT INTO qrp_private.retention_reader_registry(tenant_id,db_login) VALUES ('{t}','{r}');")
+            fixture(t,create(1,1),"created")
+            fixture(t,decide(1,1,"doc-reject",1,2),"committed")
+            fixture(t,policy(0,30),"appended")
+            fixture(t,hold(0,"clear"),"appended")
+        reader=RetentionSocketReader(source.bins,source.socket,passwords)
+        mfa,audit,vault,evidence_key,backup_key,joint_key=(secrets.token_bytes(32) for _ in range(6))
+        ring=KeyRing([vault])
+        identity=source.root/"identity.sqlite"
+        anchor=initialize_retention_review(identity,mfa,ring,key_id(vault),audit)
+        now=int(datetime(2027,4,1,tzinfo=timezone.utc).timestamp())
+        store=RetentionReviewStore(identity,mfa,ring,audit,anchor,reader=reader,clock=lambda:now)
+        store.register_tenant(a)
+        def account(name,role):
+            nonlocal now
+            pw=secrets.token_urlsafe(32)
+            e=store.provision(a,name,role,pw,("auditorias-qualidade",))
+            seed=base64.b32decode(e.manual_seed)
+            store.activate(a,name,pw,totp_at(seed,now//STEP))
+            now+=STEP
+            return store.login(a,name,pw,totp_at(seed,now//STEP)),seed
+        author,_=account("DEMO-AUTHOR","analista")
+        reviewer,seed=account("DEMO-REVIEWER","gestor")
+        req=store.request_retention(author)
+        store.inspect_retention(reviewer,req["intent"])
+        # No independent writer process is running in this private lab.
+        # Capture both stores at a quiescent logical cut, then stop PG.
+        cutoff=capture(identity,audit,store.checkpoint)
+        old_pg=observe(reader)
+        blob,receipt=create_backup(identity,cutoff.checkpoint,audit,backup_key)
+        write_bundle(backup,blob,receipt)
+        source.stop()
+        check("SOURCE_QUIESCED",not source.running and not (source.data/"postmaster.pid").exists())
+        manifest=tree_manifest(source.data)
+        copy_verified(source.data,backup/"pgdata",manifest)
+        digest=manifest_digest(manifest)
+        check("COLD_BACKUP_VERIFIED",manifest_digest(tree_manifest(backup/"pgdata"))==digest)
+        # Later commit deliberately absent from the paired backup.
+        start_existing(source)
+        now+=STEP
+        accepted=store.decide_retention(reviewer,req["intent"],req["digest"],"accepted",True,totp_at(seed,now//STEP))
+        check("POST_CUTOFF_MFA_ACCEPTANCE",accepted["state"]=="accepted" and not accepted["disposal_authorized"])
+        fixture(a,policy(1,31),"appended")
+        source.sql(BOOTSTRAP,tx(a,hold(1,"active")+"; "+hold(2,"clear")),expected=["appended","appended"])
+        fixture(a,create(2,3),"created")
+        later=store.request_retention(author)
+        latest=capture(identity,audit,store.checkpoint,prior=cutoff.checkpoint)
+        new_pg=observe(reader)
+        evidence=seal(cutoff,latest,evidence_key)
+        joint=seal_joint(receipt,evidence,digest,old_pg,new_pg,joint_key)
+        check("SOURCE_TENANT_B_UNCHANGED",old_pg[1]==new_pg[1])
+        check("SOURCE_TENANT_A_CHANGED",old_pg[0]!=new_pg[0])
+        reject("WRITER_ENABLED_DENIED",lambda:reconcile_joint(backup,receipt,evidence,evidence.tag,joint,joint.tag,digest,
+               reader,audit,evidence_key,backup_key,joint_key,writer_logins_disabled=False))
+        source.stop()
+        reject("MANIFEST_SUBSTITUTION_DENIED",lambda:verify_pair(receipt,evidence,joint,joint.tag,"0"*64,joint_key))
+        reject("JOINT_TAG_SUBSTITUTION_DENIED",lambda:verify_pair(receipt,evidence,joint,"0"*64,digest,joint_key))
+        verify_tree(backup/"pgdata",manifest)
+        actual_digest=manifest_digest(tree_manifest(backup/"pgdata"))
+        verify_pair(receipt,evidence,joint,joint.tag,actual_digest,joint_key)
+        check("PAIRED_MANIFEST_AUTHENTICATED",True)
+        copy_verified(backup/"pgdata",restored.data,manifest)
+        restored.credentials=dict(source.credentials)
+        start_existing(restored)
+        check("PRIVATE_SOCKET_ONLY",restored.sql(BOOTSTRAP,"SELECT inet_server_addr() IS NULL AND current_setting('listen_addresses')='';")==["t"])
+        restored.sql(BOOTSTRAP,"ALTER ROLE qrp_demo_a NOLOGIN; ALTER ROLE qrp_demo_b NOLOGIN; ALTER ROLE qrp_unmapped NOLOGIN;")
+        disabled=restored.sql(BOOTSTRAP,"SELECT count(*) FROM pg_roles WHERE rolname IN ('qrp_demo_a','qrp_demo_b','qrp_unmapped') AND rolcanlogin;")==["0"]
+        check("WRITER_LOGINS_DISABLED",disabled)
+        check("NO_ACTIVE_SIGNING_KEYS",restored.sql(BOOTSTRAP,"SELECT count(*) FROM qrp_doc33.signing_keys WHERE key_state='active';")==["0"])
+        rr=RetentionSocketReader(restored.bins,restored.socket,passwords)
+        check("RESTORED_EXACT_INVENTORY",observe(rr)==old_pg)
+        result=reconcile_joint(backup,receipt,evidence,evidence.tag,joint,joint.tag,actual_digest,rr,
+                               audit,evidence_key,backup_key,joint_key,writer_logins_disabled=disabled)
+        check("A_POST_CUTOFF_POLICY_HOLD_REVISION",result["tenants"][0]==(a,True,True,True))
+        check("B_NO_CROSS_TENANT_CHANGE",result["tenants"][1]==(b,False,False,False))
+        audit_rows={(t,i):s for t,i,s in result["audit_rows"]}
+        check("POST_CUTOFF_DECISION_MISSING",audit_rows[(a,req["intent"])]=="decision_after_cutoff_missing")
+        check("POST_CUTOFF_REQUEST_MISSING",audit_rows[(a,later["intent"])]=="request_after_cutoff_missing")
+        check("NO_REPLAY_OR_REACTIVATION",result["manual_review_required"] and result["quarantine_removed"]
+              and not any(result[k] for k in ("automatic_replay","approval_reactivation","session_reactivation","disposal_authorized","production")))
+        check("CUTOFF_REVISIONS_PRESERVED",restored.sql(BOOTSTRAP,"SELECT count(*) FROM qrp_doc33.revisions;")==["2"])
+        check("CUTOFF_RECEIPTS_PRESERVED",restored.sql(BOOTSTRAP,"SELECT count(*) FROM qrp_doc33.receipts;")==["2"])
+        check("FORCED_RLS_PRESERVED",restored.sql(BOOTSTRAP,"SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='qrp_doc33' AND c.relname IN ('revisions','retention_policies','retention_holds') AND c.relrowsecurity AND c.relforcerowsecurity;")==["3"])
+        print("IND34C3B2_CASES="+str(passed),flush=True)
+    finally:
+        try:
+            restored.stop()
+        finally:
+            source.stop()
+
+
+def main():
+    if sys.platform!="linux" or os.geteuid()==0:
+        raise RuntimeError("Linux non-root disposable runner required")
+    with tempfile.TemporaryDirectory(prefix="qrp34c3b2-",dir="/tmp") as tmp:
+        run(Path(tmp),pg_binaries())
+    print("IND34C3B2_DISPOSABLE_CLUSTERS_REMOVED=PASS")
+    print("STAGING_DEPLOYMENT=BLOCKED\nPRODUCTION_PROMOTION=BLOCKED")
+
+
+if __name__=="__main__":
+    try:
+        main()
+    except Exception as exc:
+        print("IND34C3B2 failed: "+str(exc) if isinstance(exc,RuntimeError) else "IND34C3B2 failed: "+type(exc).__name__,file=sys.stderr)
+        sys.exit(1)
