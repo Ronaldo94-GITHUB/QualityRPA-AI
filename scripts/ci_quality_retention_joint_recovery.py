@@ -31,25 +31,30 @@ from scripts.retention_custodian_process import request_approval,RecoveryGate
 from app.quality_custody_ledger import FileAnchor,initialize_ledger,PersistentRecoveryGate
 from app import quality_custody_repair as repair
 from app.quality_admin_repair_audit import AdminRepairAudit
+from app.quality_custody_emergency import EmergencyStop,authorize_freeze
+from app.quality_admin_credential_registry import AdminCredentialRegistry,AUTHORITIES,approve_change
 
 
 def manifest_digest(manifest):
     return hashlib.sha256(json.dumps(manifest,sort_keys=True,separators=(",",":")).encode("ascii")).hexdigest()
 
 
-def _interrupted_publication(ledger_path,ledger_key,anchor_root,witness_root,witness_key,args,admin_journal=None,admin_keys=None):
+def _interrupted_publication(ledger_path,ledger_key,anchor_root,witness_root,witness_key,args,admin_journal=None,admin_keys=None,emergency=None,credential_registry=None,credential_checkpoint=None):
     """Child dies after SQLite commit and before external checkpoint publication."""
     anchor=FileAnchor(anchor_root)
     def interrupt(_previous,_current):
         os._exit(73)
     anchor.compare_and_set=interrupt
     gate=PersistentRecoveryGate(ledger_path,ledger_key,anchor,
-                                witness=repair.WitnessStore(witness_root,witness_key),admin_audit=admin_journal,admin_keys=admin_keys)
+                                witness=repair.WitnessStore(witness_root,witness_key),admin_audit=admin_journal,admin_keys=admin_keys,
+                                emergency=emergency,credential_registry=credential_registry,credential_checkpoint=credential_checkpoint)
     gate.resolve(**args)
     os._exit(74)
 
 
-def run(root,bins,*,encrypted=False,custody=False,persistent=False,admin_repair=False,audited_repair=False):
+def run(root,bins,*,encrypted=False,custody=False,persistent=False,admin_repair=False,audited_repair=False,versioned_repair=False):
+    if versioned_repair and not audited_repair:
+        raise RuntimeError("Versioned repair requires audited custody")
     if audited_repair and not admin_repair:
         raise RuntimeError("Audited repair requires administrative repair")
     if admin_repair and not persistent:
@@ -58,7 +63,7 @@ def run(root,bins,*,encrypted=False,custody=False,persistent=False,admin_repair=
         raise RuntimeError("Persistent mode requires custody")
     if custody and not encrypted:
         raise RuntimeError("Custody requires encryption")
-    prefix="IND34C3B11_" if audited_repair else "IND34C3B8_" if admin_repair else "IND34C3B6_" if persistent else ("IND34C3B5_" if custody else ("IND34C3B3_" if encrypted else "IND34C3B2_"))
+    prefix="IND34C3B15_" if versioned_repair else "IND34C3B11_" if audited_repair else "IND34C3B8_" if admin_repair else "IND34C3B6_" if persistent else ("IND34C3B5_" if custody else ("IND34C3B3_" if encrypted else "IND34C3B2_"))
     a,b="DEMO-A","DEMO-B"
     for name in ("source","restored","backup"):
         (root/name).mkdir(mode=0o700)
@@ -227,6 +232,9 @@ def run(root,bins,*,encrypted=False,custody=False,persistent=False,admin_repair=
                     witness=None
                     admin_journal=None
                     pinned_admin_keys=None
+                    emergency=None
+                    credential_registry=None
+                    credential_checkpoint=None
                     if not audited_repair:
                         genesis=initialize_ledger(ledger_path,ledger_key,external)
                         check("LEDGER_GENESIS_EXTERNAL",external.load()==genesis)
@@ -249,8 +257,29 @@ def run(root,bins,*,encrypted=False,custody=False,persistent=False,admin_repair=
                             check("AUDIT_KEY_SEPARATE",journal_key not in all_keys)
                             admin_journal=AdminRepairAudit(journal_root,journal_key,FileAnchor(journal_anchor_root))
                             pinned_admin_keys=admin_keys
+                            if versioned_repair:
+                                for name in ("emergency","emergency-anchor","admin-registry","admin-registry-anchor"):
+                                    (root/name).mkdir(mode=0o700)
+                                stop_key,stop_authority,lifecycle_key=(secrets.token_bytes(32) for _ in range(3))
+                                lifecycle_authorities={r:secrets.token_bytes(32) for r in AUTHORITIES}
+                                scoped_keys=[*all_keys,journal_key,stop_key,stop_authority,lifecycle_key,*lifecycle_authorities.values()]
+                                check("ALL_VERSIONED_CONTROL_KEYS_SEPARATE",len(set(scoped_keys))==len(scoped_keys))
+                                emergency=EmergencyStop(root/"emergency",stop_key,stop_authority,FileAnchor(root/"emergency-anchor"))
+                                credential_registry=AdminCredentialRegistry(root/"admin-registry",lifecycle_key,
+                                    lifecycle_authorities,FileAnchor(root/"admin-registry-anchor"))
                             genesis=initialize_ledger(ledger_path,ledger_key,external,witness=witness,
-                                                      admin_audit=admin_journal,admin_keys=pinned_admin_keys)
+                                                      admin_audit=admin_journal,admin_keys=pinned_admin_keys,emergency=emergency,
+                                                      credential_registry=credential_registry,
+                                                      credential_created=cutoff_time-1 if versioned_repair else None)
+                            if versioned_repair:
+                                initial=credential_registry.inspect(genesis.instance)
+                                credential_checkpoint=initial["checkpoint"]
+                                check("LIFECYCLE_GENESIS_ACTIVE",initial["ready"] and credential_checkpoint.count==0)
+                                check("EMERGENCY_GENESIS_ACTIVE",emergency.inspect(genesis.instance)["recovery_allowed"])
+                                def change_role(role,action,at,new_key=None):
+                                    lifecycle_plan=credential_registry.plan(genesis.instance,role,action,at,replacement_key=new_key)
+                                    authorizations=tuple(approve_change(r,lifecycle_authorities[r],lifecycle_plan,at) for r in AUTHORITIES)
+                                    return credential_registry.apply(lifecycle_plan,authorizations,at,replacement_key=new_key)
                             check("LEDGER_GENESIS_EXTERNAL",external.load()==genesis)
                             check("AUDIT_GENESIS_VERIFIED",admin_journal.inspect(genesis.instance)==
                                   dict(events=0,pending=False,last_completed_count=0))
@@ -260,7 +289,8 @@ def run(root,bins,*,encrypted=False,custody=False,persistent=False,admin_repair=
                         interrupted_args=dict(args)
                         child=multiprocessing.get_context("fork").Process(
                             target=_interrupted_publication,
-                            args=(ledger_path,ledger_key,anchor_root,witness_root,witness_key,interrupted_args,admin_journal,pinned_admin_keys))
+                            args=(ledger_path,ledger_key,anchor_root,witness_root,witness_key,interrupted_args,admin_journal,pinned_admin_keys,
+                                  emergency,credential_registry,credential_checkpoint))
                         child.start()
                         try:
                             child.join(15)
@@ -275,25 +305,54 @@ def run(root,bins,*,encrypted=False,custody=False,persistent=False,admin_repair=
                             child.close()
                         check("ANCHOR_UNCHANGED_NO_RESTORE",external.load()==genesis and not restored.data.exists())
                         restarted=PersistentRecoveryGate(ledger_path,ledger_key,FileAnchor(anchor_root),witness=witness,
-                                                         admin_audit=admin_journal,admin_keys=pinned_admin_keys)
+                                                         admin_audit=admin_journal,admin_keys=pinned_admin_keys,emergency=emergency,
+                                                         credential_registry=credential_registry,credential_checkpoint=credential_checkpoint)
                         reject("MISMATCH_BLOCKS_RECOVERY",lambda:restarted.resolve(**interrupted_args))
                         ledger_before=ledger_path.read_bytes()
                         plan=repair.inspect_repair(restarted,witness)
                         check("READ_ONLY_WITNESSED_PLAN",plan.previous==genesis and plan.current.count==1
                               and ledger_path.read_bytes()==ledger_before and external.load()==genesis)
                         now+=1
-                        admins=tuple(repair.approve_repair(r,admin_keys[r],plan,now) for r in repair.ROLES)
-                        def apply_admin(approvals,at=now):
-                            return repair.apply_repair(restarted,witness,plan,approvals,admin_keys,at)
+                        admins=tuple(repair.approve_repair(r,admin_keys[r],plan,now,credential_checkpoint=credential_checkpoint) for r in repair.ROLES)
+                        def apply_admin(approvals,at=None):
+                            return repair.apply_repair(restarted,witness,plan,approvals,admin_keys,now if at is None else at)
                         reject("ONE_ADMIN_DENIED",lambda:apply_admin(admins[:1]))
                         reject("EXPIRED_ADMIN_DENIED",lambda:apply_admin(admins,now+repair.TTL))
                         if audited_repair:
                             alternative_keys={r:secrets.token_bytes(32) for r in repair.ROLES}
-                            alternative_approvals=tuple(repair.approve_repair(r,alternative_keys[r],plan,now) for r in repair.ROLES)
+                            alternative_approvals=tuple(repair.approve_repair(r,alternative_keys[r],plan,now,credential_checkpoint=credential_checkpoint) for r in repair.ROLES)
                             reject("ALTERNATIVE_ADMIN_KEYS_DENIED",lambda:repair.apply_repair(
                                 restarted,witness,plan,alternative_approvals,alternative_keys,now))
                             reject("OMITTED_PROFILE_REPAIR_ASSESSMENT_DENIED",lambda:repair.inspect_repair(omitted,witness))
                             check("DENIALS_NO_AUDIT_INTENT",admin_journal.inspect(genesis.instance)["events"]==0)
+                        if versioned_repair:
+                            previous_admins=admins
+                            previous_gate=restarted
+                            role=repair.ROLES[0]
+                            now+=1
+                            revoked_checkpoint=change_role(role,"revoke",now)
+                            check("ADMIN_REVOCATION_PERSISTED",not credential_registry.inspect(genesis.instance)["ready"])
+                            reject("STALE_GATE_REPAIR_DENIED",lambda:apply_admin(previous_admins))
+                            revoked_gate=PersistentRecoveryGate(ledger_path,ledger_key,FileAnchor(anchor_root),witness=witness,
+                                admin_audit=admin_journal,admin_keys=pinned_admin_keys,emergency=emergency,
+                                credential_registry=credential_registry,credential_checkpoint=revoked_checkpoint)
+                            reject("REVOKED_ROLE_REPAIR_DENIED",lambda:repair.apply_repair(
+                                revoked_gate,witness,plan,previous_admins,admin_keys,now))
+                            now+=1
+                            replacement_key=secrets.token_bytes(32)
+                            credential_checkpoint=change_role(role,"rotate",now,replacement_key)
+                            admin_keys={**admin_keys,role:replacement_key}
+                            pinned_admin_keys=admin_keys
+                            restarted=PersistentRecoveryGate(ledger_path,ledger_key,FileAnchor(anchor_root),witness=witness,
+                                admin_audit=admin_journal,admin_keys=pinned_admin_keys,emergency=emergency,
+                                credential_registry=credential_registry,credential_checkpoint=credential_checkpoint)
+                            admins=tuple(repair.approve_repair(r,admin_keys[r],plan,now,
+                                         credential_checkpoint=credential_checkpoint) for r in repair.ROLES)
+                            check("ROTATED_ROLE_VERSION_ACTIVE",credential_registry.inspect(genesis.instance)["roles"][role]==
+                                  dict(version=2,state="active"))
+                            reject("PRE_ROTATION_APPROVAL_DENIED",lambda:apply_admin(previous_admins))
+                            reject("MIXED_LIFECYCLE_APPROVALS_DENIED",lambda:apply_admin((admins[0],previous_admins[1])))
+                            check("LIFECYCLE_DENIALS_NO_AUDIT_INTENT",admin_journal.inspect(genesis.instance)["events"]==0)
                         check("ADMIN_REJECTIONS_NO_ADVANCE",external.load()==genesis and not restored.data.exists())
                         outcome=apply_admin(admins)
                         check("FORWARD_ONLY_RECONCILIATION",external.load()==plan.current
@@ -311,16 +370,20 @@ def run(root,bins,*,encrypted=False,custody=False,persistent=False,admin_repair=
                         approvals=approvals_for(rotated,now)
                         args.update(approvals=approvals,now=now)
                         expected_count=2
+                        if versioned_repair:
+                            reject("FRESH_PAIR_STALE_LIFECYCLE_GATE_DENIED",lambda:previous_gate.resolve(**args))
                         if audited_repair:
                             reject("FRESH_PAIR_WITHOUT_AUDIT_DENIED",lambda:omitted.resolve(**args))
                             check("FRESH_PAIR_STILL_UNUSED",external.load().count==1 and not restored.data.exists())
                     gate=PersistentRecoveryGate(ledger_path,ledger_key,external,witness=witness,
-                                                admin_audit=admin_journal,admin_keys=pinned_admin_keys)
+                                                admin_audit=admin_journal,admin_keys=pinned_admin_keys,emergency=emergency,
+                                                credential_registry=credential_registry,credential_checkpoint=credential_checkpoint)
                     recovered=gate.resolve(**args)
                     check("LEDGER_EXTERNAL_COMMIT",external.load().count==expected_count)
                     # Fresh handle; no in-memory consumption state retained.
                     reopened=PersistentRecoveryGate(ledger_path,ledger_key,FileAnchor(anchor_root),witness=witness,
-                                                    admin_audit=admin_journal,admin_keys=pinned_admin_keys)
+                                                    admin_audit=admin_journal,admin_keys=pinned_admin_keys,emergency=emergency,
+                                                    credential_registry=credential_registry,credential_checkpoint=credential_checkpoint)
                     reject("REOPENED_LEDGER_REPLAY_DENIED",lambda:reopened.resolve(**args))
                     new_security=request_approval("security",custody_keys["security"],rotated.tag,binding.tag,now+1)
                     reject("RECOMBINED_APPROVAL_DENIED",lambda:reopened.resolve(**{**args,"approvals":(approvals[0],new_security),"now":now+1}))
@@ -370,6 +433,23 @@ def run(root,bins,*,encrypted=False,custody=False,persistent=False,admin_repair=
         check("CUTOFF_REVISIONS_PRESERVED",restored.sql(BOOTSTRAP,"SELECT count(*) FROM qrp_doc33.revisions;")==["2"])
         check("CUTOFF_RECEIPTS_PRESERVED",restored.sql(BOOTSTRAP,"SELECT count(*) FROM qrp_doc33.receipts;")==["2"])
         check("FORCED_RLS_PRESERVED",restored.sql(BOOTSTRAP,"SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='qrp_doc33' AND c.relname IN ('revisions','retention_policies','retention_holds') AND c.relrowsecurity AND c.relforcerowsecurity;")==["3"])
+        if versioned_repair:
+            now+=1
+            frozen=emergency.freeze(authorize_freeze(genesis.instance,"credential-compromise",now,stop_authority),now)
+            check("EMERGENCY_FREEZE_PERSISTED",frozen["frozen"] and not frozen["recovery_allowed"])
+            fresh_args={**args,"approvals":approvals_for(rotated,now),"now":now}
+            reject("FROZEN_POST_RESTORE_FRESH_PAIR_DENIED",lambda:reopened.resolve(**fresh_args))
+            now+=1
+            replacement_key=secrets.token_bytes(32)
+            credential_checkpoint=change_role(repair.ROLES[0],"rotate",now,replacement_key)
+            pinned_admin_keys={**pinned_admin_keys,repair.ROLES[0]:replacement_key}
+            after_freeze=PersistentRecoveryGate(ledger_path,ledger_key,FileAnchor(anchor_root),witness=witness,
+                admin_audit=admin_journal,admin_keys=pinned_admin_keys,emergency=emergency,
+                credential_registry=credential_registry,credential_checkpoint=credential_checkpoint)
+            reject("ROTATION_CANNOT_UNFREEZE",lambda:after_freeze.resolve(**{**fresh_args,"now":now}))
+            check("FREEZE_NO_FURTHER_CONSUMPTION_OR_AUDIT_CHANGE",external.load().count==2
+                  and admin_journal.inspect(genesis.instance)==dict(events=2,pending=False,last_completed_count=1)
+                  and emergency.inspect(genesis.instance)["frozen"])
         if custody:
             revoked=lifecycle.revoke(rotated,current_tag,registry_key,"pg-backup",1,now+1)
             latest_tag=revoked.tag
@@ -389,16 +469,17 @@ def run(root,bins,*,encrypted=False,custody=False,persistent=False,admin_repair=
 def main():
     if sys.platform!="linux" or os.geteuid()==0:
         raise RuntimeError("Linux non-root disposable runner required")
-    if sys.argv[1:] not in ([],["--encrypted"],["--custody"],["--persistent-custody"],["--admin-repair"],["--audited-admin-repair"]):
+    if sys.argv[1:] not in ([],["--encrypted"],["--custody"],["--persistent-custody"],["--admin-repair"],["--audited-admin-repair"],["--versioned-admin-repair"]):
         raise RuntimeError("Unknown recovery mode")
-    audited_repair=sys.argv[1:]==["--audited-admin-repair"]
+    versioned_repair=sys.argv[1:]==["--versioned-admin-repair"]
+    audited_repair=versioned_repair or sys.argv[1:]==["--audited-admin-repair"]
     admin_repair=audited_repair or sys.argv[1:]==["--admin-repair"]
     persistent=admin_repair or sys.argv[1:]==["--persistent-custody"]
     custody=persistent or sys.argv[1:]==["--custody"]
     encrypted=bool(sys.argv[1:])
-    with tempfile.TemporaryDirectory(prefix="qrp34c3b11-" if audited_repair else "qrp34c3b8-" if admin_repair else "qrp34c3b6-" if persistent else ("qrp34c3b5-" if custody else ("qrp34c3b3-" if encrypted else "qrp34c3b2-")),dir="/tmp") as tmp:
-        run(Path(tmp),pg_binaries(),encrypted=encrypted,custody=custody,persistent=persistent,admin_repair=admin_repair,audited_repair=audited_repair)
-    print(("IND34C3B11" if audited_repair else "IND34C3B8" if admin_repair else "IND34C3B6" if persistent else ("IND34C3B5" if custody else ("IND34C3B3" if encrypted else "IND34C3B2")))+"_DISPOSABLE_CLUSTERS_REMOVED=PASS")
+    with tempfile.TemporaryDirectory(prefix="qrp34c3b15-" if versioned_repair else "qrp34c3b11-" if audited_repair else "qrp34c3b8-" if admin_repair else "qrp34c3b6-" if persistent else ("qrp34c3b5-" if custody else ("qrp34c3b3-" if encrypted else "qrp34c3b2-")),dir="/tmp") as tmp:
+        run(Path(tmp),pg_binaries(),encrypted=encrypted,custody=custody,persistent=persistent,admin_repair=admin_repair,audited_repair=audited_repair,versioned_repair=versioned_repair)
+    print(("IND34C3B15" if versioned_repair else "IND34C3B11" if audited_repair else "IND34C3B8" if admin_repair else "IND34C3B6" if persistent else ("IND34C3B5" if custody else ("IND34C3B3" if encrypted else "IND34C3B2")))+"_DISPOSABLE_CLUSTERS_REMOVED=PASS")
     print("STAGING_DEPLOYMENT=BLOCKED\nPRODUCTION_PROMOTION=BLOCKED")
 
 

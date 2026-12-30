@@ -768,3 +768,48 @@ class AdminRepairTests(unittest.TestCase):
         with self.assertRaises(Unavailable):
             self.reopen_versioned(keys={**self.admin,ROLES[0]:self.witness_key},checkpoint=latest)
         self.assertEqual(self.anchor.load(),self.genesis)
+
+    @unittest.skipUnless(__import__("sys").platform=="linux","Linux disposable process required")
+    def test_versioned_lab_child_exit_rotation_repair_and_freeze(self):
+        import multiprocessing
+        from scripts.ci_quality_retention_joint_recovery import _interrupted_publication
+        self.versioned_gate()
+        child=multiprocessing.get_context("fork").Process(
+            target=_interrupted_publication,
+            args=(self.path,self.ledger_key,self.anchor.root,self.witness.root,self.witness_key,self.args,
+                  self.version_audit,self.admin,self.version_stop,self.registry,self.credential_checkpoint))
+        child.start()
+        try:
+            child.join(10)
+            self.assertFalse(child.is_alive())
+            self.assertEqual(child.exitcode,73)
+        finally:
+            if child.is_alive():
+                child.kill()
+                child.join()
+            child.close()
+        self.assertEqual(self.anchor.load(),self.genesis)
+        with self.assertRaises(Unavailable):
+            self.gate.resolve(**self.args)
+        plan=inspect_repair(self.gate,self.witness)
+        old=self.version_admins(plan,151)
+        revoked=self.change_role(ROLES[0],"revoke",152)
+        with self.assertRaises(Unavailable):
+            self.reopen_versioned(checkpoint=revoked).resolve(**self.args)
+        key=secrets.token_bytes(32)
+        latest=self.change_role(ROLES[0],"rotate",153,key)
+        updated={**self.admin,ROLES[0]:key}
+        self.gate=self.reopen_versioned(keys=updated,checkpoint=latest)
+        new=self.version_admins(plan,154,keys=updated,checkpoint=latest)
+        with self.assertRaises(Unavailable):
+            self.apply(plan,(new[0],old[1]),now=154,keys=updated)
+        self.assertFalse(self.apply(plan,new,now=154,keys=updated)["keys_released"])
+        self.gate.resolve(**{**self.args,"approvals":self.pair(155),"now":155})
+        self.version_stop.freeze(self.freeze_request(156),156)
+        again=secrets.token_bytes(32)
+        checkpoint=self.change_role(ROLES[0],"rotate",157,again)
+        frozen_gate=self.reopen_versioned(keys={**updated,ROLES[0]:again},checkpoint=checkpoint)
+        with self.assertRaises(Unavailable):
+            frozen_gate.resolve(**{**self.args,"approvals":self.pair(158),"now":158})
+        self.assertEqual(self.anchor.load().count,2)
+        self.assertEqual(self.version_audit.inspect(self.genesis.instance)["events"],2)
