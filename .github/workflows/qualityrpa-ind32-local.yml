@@ -56,9 +56,11 @@ jobs:
           .venv/bin/python -m pip check
       - name: Synthetic MFA review and existing audit privacy regression
         run: |
-          .venv/bin/python -m pytest tests/test_quality_review.py tests/test_identity_audit_chain.py tests/test_privacy_controls.py tests/test_quality_target.py -q
+          .venv/bin/python -m pytest tests/test_quality_review.py tests/test_identity_audit_chain.py tests/test_privacy_controls.py tests/test_quality_target.py tests/test_quality_execution.py -q
       - name: Real read-only identity to PostgreSQL observation
         run: .venv/bin/python -m scripts.ci_quality_target
+      - name: Disposable document approval transaction and replay
+        run: .venv/bin/python -m scripts.ci_quality_execution
       - name: Verify repository remains unchanged
         if: always()
         run: |
