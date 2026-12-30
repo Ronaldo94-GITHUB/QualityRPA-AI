@@ -101,7 +101,7 @@ def start_existing(lab):
         "-o",options,"-w","start"],timeout=90),"recovered cluster start")
 
 
-def run(root,bins):
+def run(root,bins,observer=None):
     a,b=TENANTS
     src_root=root/"source"
     src_root.mkdir(mode=0o700)
@@ -189,6 +189,8 @@ def run(root,bins):
         source.sql(BOOTSTRAP,"SELECT qrp_doc33.revoke_key('DEMO-B',1);",expected=["t"])
         check("B_REVOKED_RECEIPT_VISIBLE",reader(source).read_receipt(b,before).review==rb)
         cutoff=store.verify_integrity()
+        if observer is not None:
+            observer.capture_cutoff(source,reader(source),cutoff,before,after)
         source.stop()
         check("SOURCE_STOPPED",not source.running and not (source.data/"postmaster.pid").exists())
         backup=root/"backup"
@@ -216,6 +218,8 @@ def run(root,bins):
         check("POST_CUTOFF_CONFIRMED",store.reconcile_document(reviewer,after)["reconciliacao_sintetica"]=="confirmed")
         latest=store.verify_integrity()
         check("LATEST_ANCHOR_DIFFERS",latest!=cutoff)
+        if observer is not None:
+            observer.capture_latest(source,reader(source),latest)
         source.stop()
 
         begin=time.perf_counter_ns()
@@ -250,6 +254,8 @@ def run(root,bins):
         check("POST_CUTOFF_DRAFT_PRESERVED",restored.sql(BOOTSTRAP,f"SELECT state FROM qrp_doc33.revisions WHERE tenant_id='DEMO-A' AND record_id='{ident('R',2)}';")==["rascunho"])
         check("FORCED_RLS_PRESERVED",restored.sql(BOOTSTRAP,"SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='qrp_doc33' AND c.relname IN ('families','revisions','receipts','signed_receipts') AND c.relrowsecurity AND c.relforcerowsecurity;")==["4"])
         check("AUDIT_CHAIN_AFTER_RESTORE",recovered.verify_integrity()==recovered.checkpoint)
+        if observer is not None:
+            observer.compare_restored(restored,rd)
         print("IND34B1_RESTORE_AND_VALIDATE_MS="+str(round((time.perf_counter_ns()-begin)/1_000_000,3)),flush=True)
         print("IND34B1_POST_CUTOFF_LOST_OPERATIONS=1",flush=True)
         print("IND34B1_CASES="+str(count),flush=True)
