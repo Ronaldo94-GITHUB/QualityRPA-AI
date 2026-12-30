@@ -8,6 +8,7 @@ import hmac
 import json
 import secrets
 from types import MappingProxyType
+from typing import Protocol
 
 from app.audit_integrity import Checkpoint
 from app.identity import Forbidden, Unavailable, _initialize, _validate_demo
@@ -42,6 +43,23 @@ def payload(review, version, issued, expires):
     return json.dumps({"domain": DOMAIN.decode("ascii"), "review": asdict(review),
                        "version": version, "issued": issued, "expires": expires},
                       sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+
+
+class DocumentProofIssuer(Protocol):
+    """Trusted server-side dependency, never configured from request data."""
+    def issue(self, review: Review, now: int, deadline: int) -> DocumentProof: ...
+
+
+def validate_issued(proof, review, issued, deadline):
+    if (type(proof) is not DocumentProof or type(proof.mac) is not str or not HEX.fullmatch(proof.mac)
+            or proof.review!=review or type(proof.issued) is not int or proof.issued!=issued
+            or type(proof.expires) is not int or proof.expires!=min(issued+VALIDITY,deadline)):
+        raise Unavailable()
+    try:
+        payload(proof.review,proof.key_version,proof.issued,proof.expires)
+    except Forbidden:
+        raise Unavailable() from None
+    return proof
 
 
 class DocumentSigner:
@@ -113,16 +131,16 @@ def initialize_document_proof(path,mfa,ring,active,audit_key):
 class DocumentProofStore(QualityTargetStore):
     """Build a signed candidate only from the authenticated audit history.
 
-    The returned object is internal to this lab. No write bridge accepts its
-    domain, and no caller-supplied review binding is consumed by this store.
+    The returned object is internal to this lab. No caller-supplied review
+    binding is consumed by this store; only trusted configured issuers are used.
     """
     schema_version=SCHEMA
     audit_domain=DOMAIN
     _validate_audit_event=staticmethod(_event)
 
-    def __init__(self,*args,signer:DocumentSigner,**kwargs):
+    def __init__(self,*args,signer:DocumentProofIssuer,**kwargs):
         super().__init__(*args,reader=None,**kwargs)
-        if type(signer) is not DocumentSigner:
+        if not callable(getattr(signer,"issue",None)):
             raise Unavailable()
         self._signer=signer
 
@@ -168,8 +186,21 @@ class DocumentProofStore(QualityTargetStore):
                     if now<=end<item["created"]+TTL:
                         self._principal(db,token,end,"modulos.consultar")
                         if self._current_review(db,p,identifier,end) is not None:
-                            proof=self._signer.issue(binding,end,item["created"]+TTL)
-                            event,error="q33b2:prepared:"+identifier,None
+                            deadline=item["created"]+TTL
+                            try:
+                                candidate=validate_issued(self._signer.issue(binding,end,deadline),binding,end,deadline)
+                            except Exception:
+                                candidate=None
+                            finished=self._now()
+                            self._clock_guard(db,finished)
+                            if candidate is not None and end<=finished<candidate.expires:
+                                self._principal(db,token,finished,"modulos.consultar")
+                                if self._current_review(db,p,identifier,finished) is not None:
+                                    proof=candidate
+                                    event,error="q33b2:prepared:"+identifier,None
+                            if proof is None:
+                                event,error="q33b2:unavailable",Unavailable
+                            end=finished
                     now=end
             self._audit(db,now,p.tenant,p.user,event)
         if error is not None:

@@ -4,6 +4,7 @@ from pathlib import Path
 import secrets
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from app.identity import Denied, Forbidden, Unavailable
 from app.identity_mfa import STEP, totp_at
@@ -119,6 +120,27 @@ class DocumentProofTests(unittest.TestCase):
             self.assertFalse(self.signer.verify(amended,self.now))
         self.assertFalse(self.signer.verify(proof,self.now-1))
         self.assertFalse(self.signer.verify(proof,proof.expires))
+
+    def test_untrusted_issuer_response_fails_closed(self):
+        item=self.intent()
+        real=self.signer.issue
+        def malformed(r,now,deadline):
+            return replace(real(r,now,deadline),review=replace(r,record="DEMO-R-"+"9"*32))
+        with patch.object(self.signer,"issue",side_effect=malformed):
+            with self.assertRaises(Unavailable):
+                self.store.prepare_document(self.reviewer,item)
+        self.assertTrue(self.signer.verify(self.store.prepare_document(self.reviewer,item),self.now))
+
+    def test_issuer_delay_expires_candidate(self):
+        item=self.intent()
+        real=self.signer.issue
+        def late(r,now,deadline):
+            p=real(r,now,deadline)
+            self.now+=20
+            return p
+        with patch.object(self.signer,"issue",side_effect=late):
+            with self.assertRaises(Unavailable):
+                self.store.prepare_document(self.reviewer,item)
 
     def test_active_key_snapshot_and_redaction(self):
         proof=self.signed()
