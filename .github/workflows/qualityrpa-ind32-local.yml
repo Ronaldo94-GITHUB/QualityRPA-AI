@@ -56,21 +56,13 @@ jobs:
           .venv/bin/python -m pip check
       - name: Synthetic MFA review and existing audit privacy regression
         run: |
-          .venv/bin/python -m pytest tests/test_quality_review.py tests/test_identity_audit_chain.py tests/test_privacy_controls.py tests/test_quality_target.py tests/test_quality_execution.py tests/test_quality_approval_proof.py tests/test_quality_reconciliation.py tests/test_quality_versioned_proof.py tests/test_quality_scoped_roles.py tests/test_quality_evidence.py tests/test_quality_process_boundary.py tests/test_quality_document_lifecycle.py tests/test_quality_document_families.py tests/test_quality_document_proof.py tests/test_quality_signed_families.py tests/test_quality_document_reconciliation.py tests/test_quality_family_receipts.py tests/test_quality_document_process.py tests/test_quality_document_adversarial.py -q
+          .venv/bin/python -m pytest tests/test_quality_review.py tests/test_identity_audit_chain.py tests/test_privacy_controls.py tests/test_quality_target.py tests/test_quality_execution.py tests/test_quality_approval_proof.py tests/test_quality_reconciliation.py tests/test_quality_versioned_proof.py tests/test_quality_scoped_roles.py tests/test_quality_evidence.py tests/test_quality_process_boundary.py tests/test_quality_document_lifecycle.py tests/test_quality_document_families.py tests/test_quality_document_proof.py tests/test_quality_signed_families.py tests/test_quality_document_reconciliation.py tests/test_quality_family_receipts.py tests/test_quality_document_process.py tests/test_quality_document_adversarial.py tests/test_quality_document_evidence.py -q
       - name: Consolidated fail-closed synthetic evidence gate (seven labs)
         run: .venv/bin/python -m scripts.ci_quality_evidence
       - name: Disposable isolated process credential channels
         run: .venv/bin/python -m scripts.ci_quality_process_lab
-      - name: Disposable document revision family transactions
-        run: .venv/bin/python -m scripts.ci_quality_document_families
-      - name: Disposable signed document family transactions
-        run: .venv/bin/python -m scripts.ci_quality_signed_families
-      - name: Disposable signed receipt reconciliation
-        run: .venv/bin/python -m scripts.ci_quality_family_receipts
-      - name: Disposable document signer executor and reader processes
-        run: .venv/bin/python -m scripts.ci_quality_document_process_lab
-      - name: Disposable adversarial document transaction matrix
-        run: .venv/bin/python -m scripts.ci_quality_document_adversarial
+      - name: Consolidated fail-closed document certification (five labs)
+        run: .venv/bin/python -m scripts.ci_quality_document_evidence
       - name: Verify repository remains unchanged
         if: always()
         run: |
