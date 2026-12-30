@@ -414,3 +414,42 @@ class AdminRepairTests(unittest.TestCase):
         with self.assertRaises(Unavailable):
             PersistentRecoveryGate(self.path,self.ledger_key,self.anchor,witness=self.witness,admin_audit=audit,
                                    admin_keys={r:self.admin[ROLES[0]] for r in ROLES})
+
+    @unittest.skipUnless(__import__("sys").platform=="linux","Linux disposable process required")
+    def test_pinned_profile_child_exit_and_audited_recovery(self):
+        import multiprocessing
+        from scripts.ci_quality_retention_joint_recovery import _interrupted_publication
+        audit=self.pinned_gate()
+        child=multiprocessing.get_context("fork").Process(
+            target=_interrupted_publication,
+            args=(self.path,self.ledger_key,self.anchor.root,self.witness.root,self.witness_key,self.args,audit,self.admin))
+        child.start()
+        try:
+            child.join(10)
+            self.assertFalse(child.is_alive())
+            self.assertEqual(child.exitcode,73)
+        finally:
+            if child.is_alive():
+                child.kill()
+                child.join()
+            child.close()
+        self.assertEqual(self.anchor.load(),self.genesis)
+        self.assertEqual(audit.inspect(self.genesis.instance)["events"],0)
+        self.gate=PersistentRecoveryGate(self.path,self.ledger_key,FileAnchor(self.anchor.root),
+                                         witness=self.witness,admin_audit=audit,admin_keys=self.admin)
+        with self.assertRaises(Unavailable):
+            self.gate.resolve(**self.args)
+        plan=inspect_repair(self.gate,self.witness)
+        original=self.path.read_bytes()
+        result=self.apply(plan)
+        self.assertFalse(result["keys_released"])
+        self.assertEqual(self.path.read_bytes(),original)
+        self.assertEqual(audit.inspect(self.genesis.instance),dict(events=2,pending=False,last_completed_count=1))
+        fresh={**self.args,"approvals":self.pair(152),"now":152}
+        omitted=PersistentRecoveryGate(self.path,self.ledger_key,self.anchor,witness=self.witness)
+        with self.assertRaises(Unavailable):
+            omitted.resolve(**fresh)
+        self.assertEqual(self.anchor.load().count,1)
+        self.gate.resolve(**fresh)
+        self.assertEqual(self.anchor.load().count,2)
+        self.assertEqual(audit.inspect(self.genesis.instance)["events"],2)
