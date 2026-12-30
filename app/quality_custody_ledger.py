@@ -26,6 +26,7 @@ DOMAIN=b"QualityRPA/IND34-C3-B6/custody-ledger/v1"
 APP_ID=0x51524336
 SCHEMA=1
 AUDITED_SCHEMA=2
+EMERGENCY_SCHEMA=3
 MAX_EVENTS=4096
 MAX_TIME=9_999_999_999
 
@@ -150,15 +151,15 @@ class FileAnchor:
             raise Unavailable() from None
 
 
-def initialize_ledger(path,key,anchor_store,*,witness=None,admin_audit=None,admin_keys=None):
+def initialize_ledger(path,key,anchor_store,*,witness=None,admin_audit=None,admin_keys=None,emergency=None):
     _key(key)
     path=Path(path)
     _private_directory(path.parent)
     instance=secrets.token_hex(16)
-    audited=any(x is not None for x in (witness,admin_audit,admin_keys))
+    audited=any(x is not None for x in (witness,admin_audit,admin_keys,emergency))
     profile=None
     if audited:
-        gate=PersistentRecoveryGate(path,key,anchor_store,witness=witness,admin_audit=admin_audit,admin_keys=admin_keys)
+        gate=PersistentRecoveryGate(path,key,anchor_store,witness=witness,admin_audit=admin_audit,admin_keys=admin_keys,emergency=emergency)
         profile=gate._profile()
         if profile is None:
             raise Unavailable()
@@ -171,7 +172,7 @@ def initialize_ledger(path,key,anchor_store,*,witness=None,admin_audit=None,admi
             db.execute("PRAGMA synchronous=FULL")
             with db:
                 db.execute(f"PRAGMA application_id={APP_ID}")
-                db.execute(f"PRAGMA user_version={AUDITED_SCHEMA if audited else SCHEMA}")
+                db.execute(f"PRAGMA user_version={EMERGENCY_SCHEMA if emergency is not None else AUDITED_SCHEMA if audited else SCHEMA}")
                 db.execute("CREATE TABLE meta(instance TEXT PRIMARY KEY, profile TEXT NOT NULL)" if audited
                            else "CREATE TABLE meta(instance TEXT PRIMARY KEY)")
                 db.execute("CREATE TABLE consumed(seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, registry_tag TEXT NOT NULL, binding_tag TEXT NOT NULL, approval_a TEXT NOT NULL UNIQUE, approval_b TEXT NOT NULL UNIQUE, previous TEXT NOT NULL, tag TEXT NOT NULL)")
@@ -182,6 +183,8 @@ def initialize_ledger(path,key,anchor_store,*,witness=None,admin_audit=None,admi
         _sync_directory(path.parent)
         if audited:
             admin_audit.initialize(genesis)
+        if emergency is not None:
+            emergency.initialize(genesis)
         anchor_store.initialize(genesis)
         if anchor_store.load()!=genesis:
             raise Unavailable()
@@ -192,7 +195,7 @@ def initialize_ledger(path,key,anchor_store,*,witness=None,admin_audit=None,admi
 
 
 class PersistentRecoveryGate:
-    def __init__(self,path,ledger_key,anchor_store,*,witness=None,admin_audit=None,admin_keys=None):
+    def __init__(self,path,ledger_key,anchor_store,*,witness=None,admin_audit=None,admin_keys=None,emergency=None):
         _key(ledger_key)
         self.path=Path(path)
         self._key=ledger_key
@@ -224,6 +227,16 @@ class PersistentRecoveryGate:
             if len({self._key,*admin_keys.values(),witness._key,admin_audit._key})!=5:
                 raise Unavailable()
             self._admin_keys=dict(admin_keys)
+        self._emergency=emergency
+        if emergency is not None:
+            from app.quality_custody_emergency import EmergencyStop
+            if type(emergency) is not EmergencyStop or self._admin_keys is None:
+                raise Unavailable()
+            emergency.assert_separate(self._key,witness._key,admin_audit._key,*self._admin_keys.values())
+            roots=(self.path.parent,anchor_store.root,witness.root,admin_audit.root,
+                   admin_audit._anchor.root,emergency.root,emergency._anchor.root)
+            if len({p.resolve() for p in roots})!=len(roots):
+                raise Unavailable()
         _private_directory(self.path.parent)
 
     def _profile(self):
@@ -233,10 +246,13 @@ class PersistentRecoveryGate:
         # them. An audited ledger cannot reopen with an omitted or new profile.
         from app.quality_custody_repair import ROLES
         roots=[self.path,self._anchor.root,self._witness.root,self._admin_audit.root,self._admin_audit._anchor.root]
-        return _mac(self._key,b"mandatory-audit-profile",[
-            [str(p.resolve()) for p in roots],
-            fingerprint(self._witness._key),fingerprint(self._admin_audit._key),
-            [[r,fingerprint(self._admin_keys[r])] for r in ROLES]])
+        fields=[[str(p.resolve()) for p in roots],
+                fingerprint(self._witness._key),fingerprint(self._admin_audit._key),
+                [[r,fingerprint(self._admin_keys[r])] for r in ROLES]]
+        if self._emergency is not None:
+            fields.append([str(self._emergency.root.resolve()),str(self._emergency._anchor.root.resolve()),
+                           fingerprint(self._emergency._key),fingerprint(self._emergency._authority)])
+        return _mac(self._key,b"mandatory-audit-profile",fields)
 
     def _genesis(self,db,instance):
         schema=db.execute("PRAGMA user_version").fetchone()[0]
@@ -244,7 +260,9 @@ class PersistentRecoveryGate:
             if self._admin_keys is not None or db.execute("SELECT instance FROM meta LIMIT 2").fetchall()!=[(instance,)]:
                 raise Unavailable()
             return _mac(self._key,b"genesis",[instance])
-        if schema==AUDITED_SCHEMA:
+        if schema in (AUDITED_SCHEMA,EMERGENCY_SCHEMA):
+            if (schema==EMERGENCY_SCHEMA)!=(self._emergency is not None):
+                raise Unavailable()
             profile=self._profile()
             if profile is None or db.execute("SELECT instance,profile FROM meta LIMIT 2").fetchall()!=[(instance,profile)]:
                 raise Unavailable()
@@ -282,6 +300,15 @@ class PersistentRecoveryGate:
 
     def resolve(self,**kwargs):
         """Single use of EACH approval, across restarts and concurrent handles."""
+        try:
+            if self._emergency is not None:
+                with self._emergency.guard(self._anchor.load().instance):
+                    return self._resolve(**kwargs)
+            return self._resolve(**kwargs)
+        except Exception:
+            raise Unavailable() from None
+
+    def _resolve(self,**kwargs):
         approvals=kwargs.get("approvals")
         if (type(approvals) is not tuple or len(approvals)!=2
                 or any(type(a) is not Approval for a in approvals)):
@@ -298,6 +325,8 @@ class PersistentRecoveryGate:
                 self._witness.assert_separate(*keys)
             if self._admin_audit is not None:
                 self._admin_audit.assert_separate(*keys)
+            if self._emergency is not None:
+                self._emergency.assert_separate(*keys)
             if self._admin_keys is not None and any(
                     hmac.compare_digest(k,admin) for k in keys for admin in self._admin_keys.values()):
                 raise Unavailable()

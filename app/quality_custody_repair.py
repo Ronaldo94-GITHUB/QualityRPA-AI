@@ -199,6 +199,19 @@ def approve_repair(role,key,plan,now):
 
 
 def apply_repair(gate,witness,plan,approvals,admin_keys,now):
+    """Serialize audited repair with a configured emergency stop."""
+    try:
+        if type(gate) is not PersistentRecoveryGate:
+            raise Unavailable()
+        if gate._emergency is not None:
+            with gate._emergency.guard(gate._anchor.load().instance):
+                return _apply_repair(gate,witness,plan,approvals,admin_keys,now)
+        return _apply_repair(gate,witness,plan,approvals,admin_keys,now)
+    except Exception:
+        raise Unavailable() from None
+
+
+def _apply_repair(gate,witness,plan,approvals,admin_keys,now):
     """Revalidate under SQLite writer lock; advance only external checkpoint.
 
     Does not invoke resolve_recovery and never returns key material.

@@ -453,3 +453,162 @@ class AdminRepairTests(unittest.TestCase):
         self.gate.resolve(**fresh)
         self.assertEqual(self.anchor.load().count,2)
         self.assertEqual(audit.inspect(self.genesis.instance)["events"],2)
+
+    def emergency_gate(self):
+        from app.quality_admin_repair_audit import AdminRepairAudit
+        from app.quality_custody_emergency import EmergencyStop
+        for name in ("stop-ledger","stop-anchor","stop-witness","stop-audit","stop-audit-anchor",
+                     "stop-status","stop-status-anchor"):
+            (self.root/name).mkdir(mode=0o700)
+        self.path=self.root/"stop-ledger"/"consumed.sqlite"
+        self.anchor=FileAnchor(self.root/"stop-anchor")
+        self.witness=WitnessStore(self.root/"stop-witness",self.witness_key)
+        audit=AdminRepairAudit(self.root/"stop-audit",secrets.token_bytes(32),
+                               FileAnchor(self.root/"stop-audit-anchor"))
+        self.emergency_key=secrets.token_bytes(32)
+        stop=EmergencyStop(self.root/"stop-status",secrets.token_bytes(32),self.emergency_key,
+                           FileAnchor(self.root/"stop-status-anchor"))
+        self.genesis=initialize_ledger(self.path,self.ledger_key,self.anchor,witness=self.witness,
+                                       admin_audit=audit,admin_keys=self.admin,emergency=stop)
+        self.gate=PersistentRecoveryGate(self.path,self.ledger_key,self.anchor,witness=self.witness,
+                                         admin_audit=audit,admin_keys=self.admin,emergency=stop)
+        return stop,audit
+
+    def freeze_request(self,issued=150,key=None):
+        from app.quality_custody_emergency import authorize_freeze
+        return authorize_freeze(self.genesis.instance,"credential-compromise",issued,key or self.emergency_key)
+
+    def test_emergency_freeze_blocks_new_recovery_after_restart(self):
+        stop,audit=self.emergency_gate()
+        self.gate.resolve(**self.args)
+        self.assertEqual(stop.inspect(self.genesis.instance)["frozen"],False)
+        self.assertTrue(stop.freeze(self.freeze_request(151),151)["frozen"])
+        reopened=PersistentRecoveryGate(self.path,self.ledger_key,FileAnchor(self.anchor.root),
+                                         witness=self.witness,admin_audit=audit,admin_keys=self.admin,emergency=stop)
+        with self.assertRaises(Unavailable):
+            reopened.resolve(**{**self.args,"approvals":self.pair(152),"now":152})
+        self.assertEqual(self.anchor.load().count,1)
+        self.assertFalse(stop.inspect(self.genesis.instance)["automatic_unfreeze"])
+
+    def test_emergency_omission_and_schema_downgrade_denied(self):
+        stop,audit=self.emergency_gate()
+        omitted=PersistentRecoveryGate(self.path,self.ledger_key,self.anchor,witness=self.witness,
+                                        admin_audit=audit,admin_keys=self.admin)
+        with self.assertRaises(Unavailable):
+            omitted.resolve(**self.args)
+        with sqlite3.connect(self.path) as db:
+            db.execute("PRAGMA user_version=2")
+        with self.assertRaises(Unavailable):
+            omitted.resolve(**self.args)
+        with self.assertRaises(Unavailable):
+            self.gate.resolve(**self.args)
+
+    def test_emergency_wrong_expired_future_authorization_denied(self):
+        stop,_=self.emergency_gate()
+        for req,at in ((self.freeze_request(key=secrets.token_bytes(32)),150),
+                       (self.freeze_request(),270),(self.freeze_request(151),150)):
+            with self.assertRaises(Unavailable):
+                stop.freeze(req,at)
+        self.assertFalse(stop.inspect(self.genesis.instance)["frozen"])
+        self.gate.resolve(**self.args)
+
+    def test_emergency_freeze_blocks_admin_repair(self):
+        stop,audit=self.emergency_gate()
+        plan=self.plan()
+        stop.freeze(self.freeze_request(151),151)
+        with self.assertRaises(Unavailable):
+            self.apply(plan)
+        self.assertEqual(self.anchor.load(),self.genesis)
+        self.assertEqual(audit.inspect(self.genesis.instance)["events"],0)
+        self.assertEqual(inspect_repair(self.gate,self.witness),plan)
+
+    def test_emergency_partial_publication_blocks_recovery(self):
+        stop,_=self.emergency_gate()
+        with patch.object(stop._anchor,"compare_and_set",side_effect=Unavailable):
+            with self.assertRaises(Unavailable):
+                stop.freeze(self.freeze_request(),150)
+        with self.assertRaises(Unavailable):
+            self.gate.resolve(**self.args)
+        with self.assertRaises(Unavailable):
+            stop.inspect(self.genesis.instance)
+
+    def test_emergency_delete_record_or_rollback_anchor_denied(self):
+        stop,_=self.emergency_gate()
+        previous=(stop._anchor.root/"anchor.json").read_bytes()
+        stop.freeze(self.freeze_request(),150)
+        (stop._anchor.root/"anchor.json").write_bytes(previous)
+        with self.assertRaises(Unavailable):
+            self.gate.resolve(**self.args)
+
+    def test_emergency_credential_collisions_denied(self):
+        from app.quality_custody_emergency import EmergencyStop
+        stop,audit=self.emergency_gate()
+        replacement=EmergencyStop(stop.root,stop._key,self.admin[ROLES[0]],stop._anchor)
+        with self.assertRaises(Unavailable):
+            PersistentRecoveryGate(self.path,self.ledger_key,self.anchor,witness=self.witness,
+                                   admin_audit=audit,admin_keys=self.admin,emergency=replacement)
+
+    def test_emergency_freeze_serializes_inflight_release(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        stop,_=self.emergency_gate()
+        entered,finish=Event(),Event()
+        original=self.anchor.compare_and_set
+        def paused(previous,current):
+            entered.set()
+            if not finish.wait(2):
+                raise Unavailable()
+            original(previous,current)
+        with patch.object(self.anchor,"compare_and_set",side_effect=paused):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                running=pool.submit(self.gate.resolve,**self.args)
+                try:
+                    self.assertTrue(entered.wait(2))
+                    frozen=pool.submit(stop.freeze,self.freeze_request(151),151)
+                    self.assertFalse(frozen.done())
+                finally:
+                    finish.set()
+                self.assertEqual(running.result(timeout=3).get("pg-backup"),self.keys["pg-backup"])
+                self.assertTrue(frozen.result(timeout=3)["frozen"])
+        with self.assertRaises(Unavailable):
+            self.gate.resolve(**{**self.args,"approvals":self.pair(152),"now":152})
+
+    def test_emergency_request_bound_to_instance_and_cannot_repeat(self):
+        from app.quality_custody_emergency import authorize_freeze
+        stop,_=self.emergency_gate()
+        request=authorize_freeze("0"*32,"credential-compromise",150,self.emergency_key)
+        with self.assertRaises(Unavailable):
+            stop.freeze(request,150)
+        valid=self.freeze_request()
+        stop.freeze(valid,150)
+        with self.assertRaises(Unavailable):
+            stop.freeze(valid,150)
+        self.assertTrue(stop.inspect(self.genesis.instance)["frozen"])
+
+    def test_emergency_frozen_record_tamper_denied(self):
+        stop,_=self.emergency_gate()
+        stop.freeze(self.freeze_request(),150)
+        (stop.root/"frozen.json").write_bytes(b"{}")
+        with self.assertRaises(Unavailable):
+            stop.inspect(self.genesis.instance)
+        with self.assertRaises(Unavailable):
+            self.gate.resolve(**self.args)
+
+    def test_emergency_authority_not_recovery_material(self):
+        from app.quality_custody_emergency import EmergencyStop
+        stop,audit=self.emergency_gate()
+        replacement=EmergencyStop(stop.root,stop._key,self.registry_key,stop._anchor)
+        gate=PersistentRecoveryGate(self.path,self.ledger_key,self.anchor,witness=self.witness,
+                                    admin_audit=audit,admin_keys=self.admin,emergency=replacement)
+        with self.assertRaises(Unavailable):
+            gate.resolve(**self.args)
+
+    def test_emergency_active_repair_then_freeze(self):
+        stop,audit=self.emergency_gate()
+        plan=self.plan()
+        self.assertFalse(self.apply(plan)["keys_released"])
+        self.assertEqual(audit.inspect(self.genesis.instance)["events"],2)
+        stop.freeze(self.freeze_request(152),152)
+        with self.assertRaises(Unavailable):
+            self.gate.resolve(**{**self.args,"approvals":self.pair(152),"now":152})
+        self.assertEqual(self.anchor.load().count,1)
