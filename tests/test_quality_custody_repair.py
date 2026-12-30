@@ -1,0 +1,176 @@
+from dataclasses import replace
+from pathlib import Path
+import secrets
+import sqlite3
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from app.identity import Unavailable
+from app.quality_custody_ledger import FileAnchor, initialize_ledger, PersistentRecoveryGate
+from app.quality_custody_repair import WitnessStore, ROLES, inspect_repair, approve_repair, apply_repair
+from app.quality_recovery_key_lifecycle import PURPOSES, CUSTODIANS, initialize, bind_backup, approve
+
+
+class AdminRepairTests(unittest.TestCase):
+    def setUp(self):
+        tmp=TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root=Path(tmp.name)
+        for name in ("anchor","ledger","witness"):
+            (self.root/name).mkdir(mode=0o700)
+        self.path=self.root/"ledger"/"consumed.sqlite"
+        self.ledger_key,self.registry_key,self.witness_key=(secrets.token_bytes(32) for _ in range(3))
+        self.keys={p:secrets.token_bytes(32) for p in PURPOSES}
+        self.custody={r:secrets.token_bytes(32) for r in CUSTODIANS}
+        self.admin={r:secrets.token_bytes(32) for r in ROLES}
+        self.reg=initialize(self.keys,100,200,500,self.registry_key)
+        self.binding=bind_backup(self.reg,self.reg.tag,self.registry_key,"1"*64,110)
+        self.args=dict(registry=self.reg,expected_registry_tag=self.reg.tag,registry_key=self.registry_key,
+                       binding=self.binding,expected_binding_tag=self.binding.tag,approvals=self.pair(150),
+                       custodian_keys=self.custody,material={(p,1):k for p,k in self.keys.items()},
+                       now=150,observed_backup_digest="1"*64)
+        self.anchor=FileAnchor(self.root/"anchor")
+        self.genesis=initialize_ledger(self.path,self.ledger_key,self.anchor)
+        self.witness=WitnessStore(self.root/"witness",self.witness_key)
+        self.gate=PersistentRecoveryGate(self.path,self.ledger_key,self.anchor,witness=self.witness)
+
+    def pair(self,at):
+        return tuple(approve(r,self.custody[r],self.reg.tag,self.binding.tag,at) for r in CUSTODIANS)
+
+    def fail_publish(self,gate=None):
+        gate=gate or self.gate
+        with patch.object(gate._anchor,"compare_and_set",side_effect=Unavailable):
+            with self.assertRaises(Unavailable):
+                gate.resolve(**self.args)
+        self.assertEqual(self.anchor.load(),self.genesis)
+
+    def plan(self):
+        self.fail_publish()
+        return inspect_repair(self.gate,self.witness)
+
+    def admins(self,plan,at=151):
+        return tuple(approve_repair(r,self.admin[r],plan,at) for r in ROLES)
+
+    def apply(self,plan,approvals=None,now=151,keys=None):
+        return apply_repair(self.gate,self.witness,plan,self.admins(plan) if approvals is None else approvals,
+                            self.admin if keys is None else keys,now)
+
+    def test_forward_only_repair_keeps_old_pair_consumed(self):
+        self.fail_publish()
+        before=self.path.read_bytes()
+        # Re-open both stores to demonstrate persistence.
+        self.gate=PersistentRecoveryGate(self.path,self.ledger_key,FileAnchor(self.root/"anchor"),
+                                          witness=WitnessStore(self.root/"witness",self.witness_key))
+        plan=inspect_repair(self.gate,self.witness)
+        self.assertEqual(self.path.read_bytes(),before)
+        self.assertEqual(self.anchor.load(),self.genesis)
+        with self.assertRaises(Unavailable):
+            self.gate.resolve(**self.args)
+        result=self.apply(plan)
+        self.assertEqual(result,dict(anchor_advanced=True,manual_review_required=True,keys_released=False,
+                                     automatic_replay=False,approval_reactivation=False,production=False))
+        self.assertEqual(self.path.read_bytes(),before)
+        self.assertEqual(self.anchor.load(),plan.current)
+        with self.assertRaises(Unavailable):
+            self.gate.resolve(**self.args)
+        with self.assertRaises(Unavailable):
+            self.apply(plan)
+        self.assertEqual(self.gate.resolve(**{**self.args,"approvals":self.pair(152),"now":152}).get("pg-backup"),self.keys["pg-backup"])
+        self.assertEqual(self.anchor.load().count,2)
+
+    def test_unwitnessed_event_rejected(self):
+        self.fail_publish(PersistentRecoveryGate(self.path,self.ledger_key,self.anchor))
+        with self.assertRaises(Unavailable):
+            inspect_repair(self.gate,self.witness)
+
+    def test_witness_tamper_rejected(self):
+        p=self.plan()
+        self.witness._path(p.current).write_bytes(b"{}")
+        with self.assertRaises(Unavailable):
+            self.apply(p)
+
+    def test_ledger_tamper_rejected(self):
+        p=self.plan()
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE consumed SET tag=?",("0"*64,))
+        with self.assertRaises(Unavailable):
+            self.apply(p)
+
+    def test_missing_duplicate_wrong_admin_rejected(self):
+        p=self.plan()
+        a,b=self.admins(p)
+        for approvals in ((a,), (a,a), (a,replace(b,tag="0"*64)), (a,replace(b,plan_digest="0"*64))):
+            with self.subTest(approvals=len(approvals)),self.assertRaises(Unavailable):
+                self.apply(p,approvals)
+        self.assertEqual(self.anchor.load(),self.genesis)
+
+    def test_expired_future_and_backdated_admin_rejected(self):
+        p=self.plan()
+        for at,now in ((151,271),(152,151),(149,151)):
+            with self.subTest(at=at,now=now),self.assertRaises(Unavailable):
+                self.apply(p,self.admins(p,at),now)
+
+    def test_separate_admin_and_witness_keys(self):
+        p=self.plan()
+        for collision in (self.ledger_key,self.witness_key,self.admin[ROLES[0]]):
+            with self.assertRaises(Unavailable):
+                self.apply(p,keys={ROLES[0]:self.admin[ROLES[0]],ROLES[1]:collision})
+        with self.assertRaises(Unavailable):
+            PersistentRecoveryGate(self.path,self.ledger_key,self.anchor,
+                                   witness=WitnessStore(self.root/"witness",self.ledger_key))
+
+    def test_witness_key_cannot_reuse_material(self):
+        gate=PersistentRecoveryGate(self.path,self.ledger_key,self.anchor,
+                                    witness=WitnessStore(self.root/"witness",self.registry_key))
+        with self.assertRaises(Unavailable):
+            gate.resolve(**self.args)
+        self.assertEqual(self.anchor.load(),self.genesis)
+
+    def test_no_divergence_cannot_repair(self):
+        self.gate.resolve(**self.args)
+        with self.assertRaises(Unavailable):
+            inspect_repair(self.gate,self.witness)
+
+    def test_multiple_events_ahead_rejected(self):
+        before=(self.root/"anchor"/"anchor.json").read_bytes()
+        self.gate.resolve(**self.args)
+        self.gate.resolve(**{**self.args,"approvals":self.pair(152),"now":152})
+        (self.root/"anchor"/"anchor.json").write_bytes(before)
+        with self.assertRaises(Unavailable):
+            inspect_repair(self.gate,self.witness)
+
+    def test_failed_repair_remains_blocked(self):
+        p=self.plan()
+        with patch.object(self.anchor,"compare_and_set",side_effect=Unavailable):
+            with self.assertRaises(Unavailable):
+                self.apply(p)
+        with self.assertRaises(Unavailable):
+            self.gate.resolve(**self.args)
+        self.assertEqual(self.anchor.load(),self.genesis)
+
+    def test_conflicting_witness_refused(self):
+        p=self.plan()
+        with self.assertRaises(Unavailable):
+            self.witness.record(p.previous,replace(p.current,head="0"*64))
+        self.assertEqual(inspect_repair(self.gate,self.witness),p)
+
+    def test_forked_anchor_rejected(self):
+        p=self.plan()
+        with patch.object(self.anchor,"load",return_value=replace(p.previous,head="0"*64)):
+            with self.assertRaises(Unavailable):
+                inspect_repair(self.gate,self.witness)
+
+    def test_anchor_ahead_rejected(self):
+        p=self.plan()
+        with patch.object(self.anchor,"load",return_value=replace(p.current,count=2)):
+            with self.assertRaises(Unavailable):
+                inspect_repair(self.gate,self.witness)
+
+    def test_witness_write_failure_rolls_back(self):
+        with patch.object(self.witness,"record",side_effect=Unavailable):
+            with self.assertRaises(Unavailable):
+                self.gate.resolve(**self.args)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM consumed").fetchone()[0],0)
+        self.assertEqual(self.anchor.load(),self.genesis)

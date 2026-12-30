@@ -177,11 +177,19 @@ def initialize_ledger(path,key,anchor_store):
 
 
 class PersistentRecoveryGate:
-    def __init__(self,path,ledger_key,anchor_store):
+    def __init__(self,path,ledger_key,anchor_store,*,witness=None):
         _key(ledger_key)
         self.path=Path(path)
         self._key=ledger_key
         self._anchor=anchor_store
+        self._witness=witness
+        if witness is not None:
+            from app.quality_custody_repair import WitnessStore
+            if type(witness) is not WitnessStore:
+                raise Unavailable()
+            witness.assert_separate(self._key)
+            if witness.root.resolve() in {self.path.parent.resolve(),anchor_store.root.resolve()}:
+                raise Unavailable()
         _private_directory(self.path.parent)
 
     def __repr__(self):
@@ -229,6 +237,8 @@ class PersistentRecoveryGate:
             keys=[kwargs["registry_key"],*kwargs["custodian_keys"].values(),*kwargs["material"].values()]
             if any(fingerprint(k)==fingerprint(self._key) for k in keys):
                 raise Unavailable()
+            if self._witness is not None:
+                self._witness.assert_separate(*keys)
             info=self.path.lstat()
             if (not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or info.st_uid!=os.geteuid()
                     or stat.S_IMODE(info.st_mode)&0o077):
@@ -251,6 +261,8 @@ class PersistentRecoveryGate:
                     db.execute("INSERT INTO consumed VALUES(?,?,?,?,?,?,?,?)",(seq,now,reg,binding,a,b,expected.head,tag))
                     new=Checkpoint(expected.instance,seq,tag)
                     self._verify(db,new)
+                    if self._witness is not None:
+                        self._witness.record(expected,new)
             # Commit precedes external publication. A crash or CAS refusal
             # leaves a fail-closed mismatch and never returns key material.
             self._anchor.compare_and_set(expected,new)
