@@ -1,0 +1,36 @@
+name: QualityRPA IND32 - disposable quality storage
+
+on:
+  push:
+    branches:
+      - design/qualityrpa-ind32a-pilot
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qualityrpa-ind32-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality-storage:
+    name: IND32 synthetic PostgreSQL quality storage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout read only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Offline contract and executor tests
+        run: |
+          python3 -m unittest discover -s tests -p test_quality_pilot_contract.py
+          python3 -m unittest discover -s tests -p test_quality_storage_plan.py
+      - name: Real private PostgreSQL storage lab
+        run: python3 -m scripts.ci_quality_storage
+      - name: Verify repository remains unchanged
+        if: always()
+        run: |
+          test -z "$(git status --porcelain)"
+          echo 'STAGING_DEPLOYMENT=BLOCKED'
+          echo 'PRODUCTION_PROMOTION=BLOCKED'
