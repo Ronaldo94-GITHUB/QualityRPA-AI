@@ -27,9 +27,29 @@ class SupplyChainTest(unittest.TestCase):
         self.assertEqual(EXPECTED_BRANCHES, {
             "development/qualityrpa-v2", "development/qualityrpa-v3",
             "security/qualityrpa-ind27a-audit-integrity",
+            "security/qualityrpa-ind31a-prep",
         })
         result = parse_gitleaks_report([{"RuleID":"generic-api-key", "File":"tests/fixture.py"}], FINDINGS_EXIT)
         self.assertEqual(result["status"], "REVIEW_REQUIRED")
+
+    def test_historical_identity_fixture_is_not_exempted(self):
+        from scripts.local_security_audit import parse_gitleaks_report, FINDINGS_EXIT
+        marker = "synthetic-" + "redaction-marker"
+        finding = {
+            "RuleID": "generic-api-key",
+            "File": "tests/test_identity_core.py",
+            "StartLine": 21,
+            "Commit": "a" * 40,
+            "Secret": marker,
+            "Match": marker,
+        }
+        result = parse_gitleaks_report([finding], FINDINGS_EXIT)
+        self.assertEqual(result["status"], "REVIEW_REQUIRED")
+        self.assertEqual(result["findings"], [{
+            "rule": "generic-api-key", "file": "tests/test_identity_core.py",
+            "line": 21, "commit": "a" * 40,
+        }])
+        self.assertNotIn(marker, repr(result))
 
     def test_exact_requirements(self):
         self.assertEqual(requirements_from_text("# comment\nFoo_Bar==1.0\n"), {"foo-bar": "1.0"})
