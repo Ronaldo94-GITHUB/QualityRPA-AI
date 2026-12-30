@@ -81,6 +81,8 @@ jobs:
         run: .venv/bin/python -m scripts.ci_quality_retention_joint_recovery --custody
       - name: Disposable encrypted recovery with persistent custody consumption
         run: .venv/bin/python -m scripts.ci_quality_retention_joint_recovery --persistent-custody
+      - name: Disposable encrypted recovery after witnessed administrative reconciliation
+        run: .venv/bin/python -m scripts.ci_quality_retention_joint_recovery --admin-repair
       - name: Verify repository remains unchanged
         if: always()
         run: |

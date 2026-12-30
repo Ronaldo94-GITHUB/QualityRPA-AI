@@ -174,3 +174,32 @@ class AdminRepairTests(unittest.TestCase):
         with sqlite3.connect(self.path) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM consumed").fetchone()[0],0)
         self.assertEqual(self.anchor.load(),self.genesis)
+
+    @unittest.skipUnless(__import__("sys").platform=="linux","Linux disposable process required")
+    def test_child_exit_after_commit_requires_admin_reconciliation(self):
+        import multiprocessing
+        from scripts.ci_quality_retention_joint_recovery import _interrupted_publication
+        child=multiprocessing.get_context("fork").Process(
+            target=_interrupted_publication,
+            args=(self.path,self.ledger_key,self.root/"anchor",self.root/"witness",self.witness_key,self.args))
+        child.start()
+        try:
+            child.join(10)
+            self.assertFalse(child.is_alive())
+            self.assertEqual(child.exitcode,73)
+        finally:
+            if child.is_alive():
+                child.kill()
+                child.join()
+            child.close()
+        self.assertEqual(self.anchor.load(),self.genesis)
+        with self.assertRaises(Unavailable):
+            self.gate.resolve(**self.args)
+        plan=inspect_repair(self.gate,self.witness)
+        before=self.path.read_bytes()
+        self.assertFalse(self.apply(plan)["keys_released"])
+        self.assertEqual(self.path.read_bytes(),before)
+        with self.assertRaises(Unavailable):
+            self.gate.resolve(**self.args)
+        self.gate.resolve(**{**self.args,"approvals":self.pair(152),"now":152})
+        self.assertEqual(self.anchor.load().count,2)
