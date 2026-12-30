@@ -1,0 +1,11 @@
+# IND34-C3-B6 — Consumo persistente de aprovações de recuperação
+
+Escopo sintético local Linux. SQLite exclusivo, transação BEGIN IMMEDIATE, synchronous FULL e cadeia HMAC com chave distinta das chaves de custódia/backup. Cada evento registra hashes dos identificadores autenticados das duas aprovações, tags de registro e vínculo, sequência, instante monotônico e hash anterior. Não registra material secreto. Cada aprovação é consumida individualmente, bloqueando inclusive recombinação com uma aprovação nova.
+
+O checkpoint externo simulado fica em diretório privado separado, com CAS protegido por flock, arquivo temporário exclusivo, substituição atômica e fsync do diretório. A operação verifica a cadeia inteira e a tag externa antes de resolver material, registra e confirma o consumo SQLite, publica o novo checkpoint por CAS e verifica sua releitura antes de entregar as chaves ao chamador. Não há confirmação atômica distribuída: se houver falha entre commit SQLite e publicação externa, o par fica em desacordo, as chaves não são retornadas e o acesso seguinte é bloqueado. Não corrigir desalinhamento automaticamente nem reinicializar a cadeia.
+
+Os testes executam duas instâncias concorrentes, um processo Python novo após consumo, recombinação de aprovações, adulteração, rollback isolado do SQLite ou checkpoint, falha de publicação e recuperação de fluxo com duas aprovações novas. O modo --persistent-custody integra o guard ao laboratório real C3-B5 e reconstrói o handle antes de testar replay. A recuperação prossegue somente após confirmação persistente.
+
+## Limites
+
+O armazenamento separado é simulado no mesmo host e a segurança depende de manter a tag atual e as chaves sob custódia realmente independente. Rollback coordenado dos dois armazenamentos, comprometimento do administrador do host, destruição de ambos e recuperação de checkpoint perdido não são resolvidos pela simulação. Nenhum replay, sessão, aprovação antiga ou promoção é autorizado; nenhuma exclusão documental. O consumo persistente não é um KMS/HSM nem prova de conformidade jurídica. Próximo gate: recuperação administrativa controlada de desalinhamento, com evidência independente e quarentena, sem resolver automaticamente discrepância de checkpoints.

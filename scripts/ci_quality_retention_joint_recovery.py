@@ -27,16 +27,19 @@ from scripts.retention_inventory_reader import ROLES,RetentionSocketReader
 from scripts import retention_pg_backup as pg_archive
 from app import quality_recovery_key_lifecycle as lifecycle
 from scripts.retention_custodian_process import request_approval,RecoveryGate
+from app.quality_custody_ledger import FileAnchor,initialize_ledger,PersistentRecoveryGate
 
 
 def manifest_digest(manifest):
     return hashlib.sha256(json.dumps(manifest,sort_keys=True,separators=(",",":")).encode("ascii")).hexdigest()
 
 
-def run(root,bins,*,encrypted=False,custody=False):
+def run(root,bins,*,encrypted=False,custody=False,persistent=False):
+    if persistent and not custody:
+        raise RuntimeError("Persistent mode requires custody")
     if custody and not encrypted:
         raise RuntimeError("Custody requires encryption")
-    prefix="IND34C3B5_" if custody else ("IND34C3B3_" if encrypted else "IND34C3B2_")
+    prefix="IND34C3B6_" if persistent else ("IND34C3B5_" if custody else ("IND34C3B3_" if encrypted else "IND34C3B2_"))
     a,b="DEMO-A","DEMO-B"
     for name in ("source","restored","backup"):
         (root/name).mkdir(mode=0o700)
@@ -194,9 +197,29 @@ def run(root,bins,*,encrypted=False,custody=False):
                 missing={k:v for k,v in material.items() if k!=("pg-backup",1)}
                 reject("LOST_HISTORICAL_KEY_DENIED",lambda:resolve(material=missing))
                 reject("EXPIRED_APPROVAL_DENIED",lambda:resolve(now=now+lifecycle.APPROVAL_TTL))
-                gate=RecoveryGate()
-                recovered=gate.resolve(**args)
-                reject("SAME_APPROVALS_REPLAY_DENIED",lambda:gate.resolve(**args))
+                if persistent:
+                    ledger_root=root/"ledger"
+                    anchor_root=root/"anchor"
+                    ledger_root.mkdir(mode=0o700)
+                    anchor_root.mkdir(mode=0o700)
+                    ledger_path=ledger_root/"consumed.sqlite"
+                    ledger_key=secrets.token_bytes(32)
+                    external=FileAnchor(anchor_root)
+                    genesis=initialize_ledger(ledger_path,ledger_key,external)
+                    check("LEDGER_GENESIS_EXTERNAL",external.load()==genesis)
+                    gate=PersistentRecoveryGate(ledger_path,ledger_key,external)
+                    recovered=gate.resolve(**args)
+                    check("LEDGER_EXTERNAL_COMMIT",external.load().count==1)
+                    # Fresh handle; no in-memory consumption state retained.
+                    reopened=PersistentRecoveryGate(ledger_path,ledger_key,FileAnchor(anchor_root))
+                    reject("REOPENED_LEDGER_REPLAY_DENIED",lambda:reopened.resolve(**args))
+                    new_security=request_approval("security",custody_keys["security"],rotated.tag,binding.tag,now+1)
+                    reject("RECOMBINED_APPROVAL_DENIED",lambda:reopened.resolve(**{**args,"approvals":(approvals[0],new_security),"now":now+1}))
+                    check("LEDGER_REJECTIONS_NO_APPEND",external.load().count==1)
+                else:
+                    gate=RecoveryGate()
+                    recovered=gate.resolve(**args)
+                    reject("SAME_APPROVALS_REPLAY_DENIED",lambda:gate.resolve(**args))
                 check("HISTORICAL_KEY_VERSION_RESOLVED",lifecycle.fingerprint(recovered.get("pg-backup"))==binding.refs[lifecycle.PURPOSES.index("pg-backup")][2])
                 # The restore path uses the resolved historical keys, not the newly active key.
                 pg_key=recovered.get("pg-backup")
@@ -254,13 +277,14 @@ def run(root,bins,*,encrypted=False,custody=False):
 def main():
     if sys.platform!="linux" or os.geteuid()==0:
         raise RuntimeError("Linux non-root disposable runner required")
-    if sys.argv[1:] not in ([],["--encrypted"],["--custody"]):
+    if sys.argv[1:] not in ([],["--encrypted"],["--custody"],["--persistent-custody"]):
         raise RuntimeError("Unknown recovery mode")
-    custody=sys.argv[1:]==["--custody"]
+    persistent=sys.argv[1:]==["--persistent-custody"]
+    custody=persistent or sys.argv[1:]==["--custody"]
     encrypted=bool(sys.argv[1:])
-    with tempfile.TemporaryDirectory(prefix="qrp34c3b5-" if custody else ("qrp34c3b3-" if encrypted else "qrp34c3b2-"),dir="/tmp") as tmp:
-        run(Path(tmp),pg_binaries(),encrypted=encrypted,custody=custody)
-    print(("IND34C3B5" if custody else ("IND34C3B3" if encrypted else "IND34C3B2"))+"_DISPOSABLE_CLUSTERS_REMOVED=PASS")
+    with tempfile.TemporaryDirectory(prefix="qrp34c3b6-" if persistent else ("qrp34c3b5-" if custody else ("qrp34c3b3-" if encrypted else "qrp34c3b2-")),dir="/tmp") as tmp:
+        run(Path(tmp),pg_binaries(),encrypted=encrypted,custody=custody,persistent=persistent)
+    print(("IND34C3B6" if persistent else ("IND34C3B5" if custody else ("IND34C3B3" if encrypted else "IND34C3B2")))+"_DISPOSABLE_CLUSTERS_REMOVED=PASS")
     print("STAGING_DEPLOYMENT=BLOCKED\nPRODUCTION_PROMOTION=BLOCKED")
 
 
