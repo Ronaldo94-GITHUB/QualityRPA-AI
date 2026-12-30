@@ -1,0 +1,11 @@
+# IND34-C3-B4 — Ciclo de vida de chaves de recuperação
+
+Piloto offline e sintético, sem KMS/HSM, endpoint ou promoção. Seis propósitos distintos: cadeia de auditoria, evidência da auditoria, evidência conjunta, vínculo de pacote, criptografia PostgreSQL e SQLite. Registro de metadados versionado, identificado por instância, autenticado com HMAC próprio e tag anterior. Serialização JSON de metadados com parser limitado, sem material secreto. A tag atual deve ser conservada externamente; aceitar uma tag antiga por escolha do chamador é rollback e não é tolerado no contrato.
+
+- Chave ativa: emissão dentro da validade, versão única por propósito.
+- Aposentada: não emite novos vínculos, mas pode recuperar pacote emitido durante validade e antes da aposentadoria, até o prazo explícito de recuperação.
+- Revogada: não recupera nem emite, mesmo para backups antigos; não reusa material em nova versão. Um propósito sem chave ativa bloqueia novos vínculos.
+- Vinculação de pacote autentica digest exato, instante de criação, instância e seis referências de versão/fingerprint. A resolução confere o digest observado, tag independente, registro mais recente, validade, material exato e duas aprovações sintéticas (segurança e recuperação), distintas, vinculadas ao pacote/registro e com validade máxima de 120 segundos. As chaves de controle não podem coincidir com as chaves dos backups.
+- A perda ou revogação de chave pode tornar o backup irrecuperável; não há bypass nem recuperação de chave inexistente. Não há zeroização garantida da memória Python.
+
+Os testes incluem recuperação de arquivo PostgreSQL sintético criptografado após rotação e bloqueio após revogação. O mecanismo é um contrato interno; os signatários HMAC de custódia simulam serviços independentes, não autenticação de pessoas reais, nem aprovação MFA. As assinaturas são verificadas, mas ainda não há armazenamento operacional externo, política de distribuição/rotação física, controle de uso único das aprovações ou integração ao laboratório PostgreSQL real. As aprovações autorizam somente resolução interna de material durante a janela e não promovem ambientes ou reativam sessões. O próximo gate deve conectar o contrato ao laboratório C3-B3 e verificar perda de material, revogação e custódia real simulada em processos separados.
