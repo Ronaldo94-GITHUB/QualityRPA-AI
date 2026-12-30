@@ -216,6 +216,13 @@ def apply_repair(gate,witness,plan,approvals,admin_keys,now):
         if len({gate._key,*admin_keys.values()})!=3:
             raise Unavailable()
         witness.assert_separate(gate._key,*admin_keys.values())
+        audit=gate._admin_audit
+        if audit is not None:
+            if (gate._witness is None or gate._witness.root.resolve()!=witness.root.resolve()
+                    or not hmac.compare_digest(gate._witness._key,witness._key)):
+                raise Unavailable()
+            gate._witness.assert_separate(gate._key,*admin_keys.values())
+            audit.assert_separate(gate._key,witness._key,*admin_keys.values())
         roles=set()
         for a in approvals:
             body=_approval_body(a)
@@ -231,10 +238,15 @@ def apply_repair(gate,witness,plan,approvals,admin_keys,now):
                 event_at=db.execute("SELECT at FROM consumed WHERE seq=?",(plan.current.count,)).fetchone()[0]
                 if now<event_at or any(a.issued<event_at for a in approvals):
                     raise Unavailable()
+                # Persist the authenticated intent before any checkpoint advance.
+                if audit is not None:
+                    audit.begin(plan,now)
                 # No ledger write; the consumed event remains consumed.
                 gate._anchor.compare_and_set(plan.previous,plan.current)
                 if gate._anchor.load()!=plan.current:
                     raise Unavailable()
+                if audit is not None:
+                    audit.complete(plan,now)
         return {"anchor_advanced":True,"manual_review_required":True,"keys_released":False,
                 "automatic_replay":False,"approval_reactivation":False,"production":False}
     except Exception:

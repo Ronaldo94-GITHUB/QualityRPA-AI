@@ -203,3 +203,105 @@ class AdminRepairTests(unittest.TestCase):
             self.gate.resolve(**self.args)
         self.gate.resolve(**{**self.args,"approvals":self.pair(152),"now":152})
         self.assertEqual(self.anchor.load().count,2)
+
+    def audited_gate(self,audit_key=None):
+        from app.quality_admin_repair_audit import AdminRepairAudit
+        for name in ("admin-audit","admin-audit-anchor"):
+            (self.root/name).mkdir(mode=0o700)
+        audit=AdminRepairAudit(self.root/"admin-audit",audit_key or secrets.token_bytes(32),
+                               FileAnchor(self.root/"admin-audit-anchor"))
+        audit.initialize(self.genesis)
+        self.gate=PersistentRecoveryGate(self.path,self.ledger_key,self.anchor,witness=self.witness,admin_audit=audit)
+        return audit
+
+    def test_admin_audit_success_and_fresh_recovery(self):
+        audit=self.audited_gate()
+        plan=self.plan()
+        self.assertEqual(audit.inspect(self.genesis.instance),dict(events=0,pending=False,last_completed_count=0))
+        self.apply(plan)
+        self.assertEqual(audit.inspect(self.genesis.instance),dict(events=2,pending=False,last_completed_count=1))
+        self.assertEqual(self.anchor.load(),plan.current)
+        for file in audit.root.iterdir():
+            data=file.read_bytes()
+            self.assertNotIn(self.ledger_key.hex().encode(),data)
+            for a in self.admins(plan):
+                self.assertNotIn(a.tag.encode(),data)
+        self.gate.resolve(**{**self.args,"approvals":self.pair(152),"now":152})
+        self.assertEqual(self.anchor.load().count,2)
+
+    def test_admin_audit_denial_does_not_advance(self):
+        audit=self.audited_gate()
+        plan=self.plan()
+        with self.assertRaises(Unavailable):
+            self.apply(plan,self.admins(plan)[:1])
+        self.assertEqual(audit.inspect(self.genesis.instance)["events"],0)
+        self.assertEqual(self.anchor.load(),self.genesis)
+
+    def test_admin_audit_pending_after_failed_anchor(self):
+        audit=self.audited_gate()
+        plan=self.plan()
+        with patch.object(self.anchor,"compare_and_set",side_effect=Unavailable):
+            with self.assertRaises(Unavailable):
+                self.apply(plan)
+        self.assertTrue(audit.inspect(self.genesis.instance)["pending"])
+        with self.assertRaises(Unavailable):
+            self.apply(plan)
+        with self.assertRaises(Unavailable):
+            self.gate.resolve(**self.args)
+
+    def test_admin_audit_pending_after_completed_repair_cas(self):
+        audit=self.audited_gate()
+        plan=self.plan()
+        with patch.object(audit,"complete",side_effect=Unavailable):
+            with self.assertRaises(Unavailable):
+                self.apply(plan)
+        self.assertEqual(self.anchor.load(),plan.current)
+        self.assertTrue(audit.inspect(self.genesis.instance)["pending"])
+        with self.assertRaises(Unavailable):
+            self.gate.resolve(**{**self.args,"approvals":self.pair(152),"now":152})
+
+    def test_admin_audit_tamper_blocks_fresh_pair(self):
+        audit=self.audited_gate()
+        plan=self.plan()
+        self.apply(plan)
+        audit._path(1).write_bytes(b"{}")
+        with self.assertRaises(Unavailable):
+            self.gate.resolve(**{**self.args,"approvals":self.pair(152),"now":152})
+
+    def test_admin_audit_tail_deletion_denied(self):
+        audit=self.audited_gate()
+        plan=self.plan()
+        self.apply(plan)
+        audit._path(2).unlink()
+        with self.assertRaises(Unavailable):
+            audit.inspect(self.genesis.instance)
+
+    def test_admin_audit_anchor_rollback_denied(self):
+        audit=self.audited_gate()
+        previous=(audit._anchor.root/"anchor.json").read_bytes()
+        plan=self.plan()
+        self.apply(plan)
+        (audit._anchor.root/"anchor.json").write_bytes(previous)
+        with self.assertRaises(Unavailable):
+            audit.inspect(self.genesis.instance)
+
+    def test_admin_audit_failed_publication_blocks_anchor(self):
+        audit=self.audited_gate()
+        plan=self.plan()
+        with patch.object(audit._anchor,"compare_and_set",side_effect=Unavailable):
+            with self.assertRaises(Unavailable):
+                self.apply(plan)
+        self.assertEqual(self.anchor.load(),self.genesis)
+        with self.assertRaises(Unavailable):
+            audit.inspect(self.genesis.instance)
+
+    def test_admin_audit_key_reuse_denied(self):
+        with self.assertRaises(Unavailable):
+            self.audited_gate(self.witness_key)
+
+    def test_admin_audit_separation_from_admin_keys(self):
+        audit=self.audited_gate(self.admin[ROLES[0]])
+        plan=self.plan()
+        with self.assertRaises(Unavailable):
+            self.apply(plan)
+        self.assertEqual(audit.inspect(self.genesis.instance)["events"],0)

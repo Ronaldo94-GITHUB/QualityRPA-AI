@@ -177,7 +177,7 @@ def initialize_ledger(path,key,anchor_store):
 
 
 class PersistentRecoveryGate:
-    def __init__(self,path,ledger_key,anchor_store,*,witness=None):
+    def __init__(self,path,ledger_key,anchor_store,*,witness=None,admin_audit=None):
         _key(ledger_key)
         self.path=Path(path)
         self._key=ledger_key
@@ -189,6 +189,15 @@ class PersistentRecoveryGate:
                 raise Unavailable()
             witness.assert_separate(self._key)
             if witness.root.resolve() in {self.path.parent.resolve(),anchor_store.root.resolve()}:
+                raise Unavailable()
+        self._admin_audit=admin_audit
+        if admin_audit is not None:
+            from app.quality_admin_repair_audit import AdminRepairAudit
+            if type(admin_audit) is not AdminRepairAudit or witness is None:
+                raise Unavailable()
+            admin_audit.assert_separate(self._key,witness._key)
+            roots=(self.path.parent,anchor_store.root,witness.root,admin_audit.root,admin_audit._anchor.root)
+            if len({p.resolve() for p in roots})!=len(roots):
                 raise Unavailable()
         _private_directory(self.path.parent)
 
@@ -239,6 +248,8 @@ class PersistentRecoveryGate:
                 raise Unavailable()
             if self._witness is not None:
                 self._witness.assert_separate(*keys)
+            if self._admin_audit is not None:
+                self._admin_audit.assert_separate(*keys)
             info=self.path.lstat()
             if (not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or info.st_uid!=os.geteuid()
                     or stat.S_IMODE(info.st_mode)&0o077):
@@ -249,6 +260,8 @@ class PersistentRecoveryGate:
                 with db:
                     db.execute("BEGIN IMMEDIATE")
                     expected=self._anchor.load()
+                    if self._admin_audit is not None:
+                        self._admin_audit.assert_ready(expected)
                     used,last_at=self._verify(db,expected)
                     now=kwargs["now"]
                     if a in used or b in used or expected.count>=MAX_EVENTS or type(now) is not int or not last_at<=now<=MAX_TIME:
