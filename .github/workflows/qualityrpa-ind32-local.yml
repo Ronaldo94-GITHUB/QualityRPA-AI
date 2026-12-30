@@ -56,19 +56,9 @@ jobs:
           .venv/bin/python -m pip check
       - name: Synthetic MFA review and existing audit privacy regression
         run: |
-          .venv/bin/python -m pytest tests/test_quality_review.py tests/test_identity_audit_chain.py tests/test_privacy_controls.py tests/test_quality_target.py tests/test_quality_execution.py tests/test_quality_approval_proof.py tests/test_quality_reconciliation.py tests/test_quality_versioned_proof.py tests/test_quality_scoped_roles.py -q
-      - name: Real read-only identity to PostgreSQL observation
-        run: .venv/bin/python -m scripts.ci_quality_target
-      - name: Disposable document approval transaction and replay
-        run: .venv/bin/python -m scripts.ci_quality_execution
-      - name: Disposable signed approval and adversarial proof checks
-        run: .venv/bin/python -m scripts.ci_quality_approval_proof
-      - name: Disposable receipt reconciliation under injected faults
-        run: .venv/bin/python -m scripts.ci_quality_reconciliation
-      - name: Disposable key rotation revocation and version isolation
-        run: .venv/bin/python -m scripts.ci_quality_versioned_proof
-      - name: Disposable segregated writer and receipt credentials
-        run: .venv/bin/python -m scripts.ci_quality_scoped_roles
+          .venv/bin/python -m pytest tests/test_quality_review.py tests/test_identity_audit_chain.py tests/test_privacy_controls.py tests/test_quality_target.py tests/test_quality_execution.py tests/test_quality_approval_proof.py tests/test_quality_reconciliation.py tests/test_quality_versioned_proof.py tests/test_quality_scoped_roles.py tests/test_quality_evidence.py -q
+      - name: Consolidated fail-closed synthetic evidence gate (seven labs)
+        run: .venv/bin/python -m scripts.ci_quality_evidence
       - name: Verify repository remains unchanged
         if: always()
         run: |
