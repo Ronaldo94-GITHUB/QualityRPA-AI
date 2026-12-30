@@ -24,13 +24,15 @@ from scripts.ci_quality_document_retention_inventory import C2A
 from scripts.ci_quality_retention_review_postgres import C2B2
 from scripts.ci_quality_document_recovery import tree_manifest,copy_verified,verify_tree,start_existing
 from scripts.retention_inventory_reader import ROLES,RetentionSocketReader
+from scripts import retention_pg_backup as pg_archive
 
 
 def manifest_digest(manifest):
     return hashlib.sha256(json.dumps(manifest,sort_keys=True,separators=(",",":")).encode("ascii")).hexdigest()
 
 
-def run(root,bins):
+def run(root,bins,*,encrypted=False):
+    prefix="IND34C3B3_" if encrypted else "IND34C3B2_"
     a,b="DEMO-A","DEMO-B"
     for name in ("source","restored","backup"):
         (root/name).mkdir(mode=0o700)
@@ -41,9 +43,9 @@ def run(root,bins):
     def check(label,ok):
         nonlocal passed
         if not ok:
-            raise RuntimeError("IND34C3B2_"+label+" failed")
+            raise RuntimeError(prefix+label+" failed")
         passed+=1
-        print("IND34C3B2_"+label+"=PASS",flush=True)
+        print(prefix+label+"=PASS",flush=True)
     def reject(label,fn):
         try:
             fn()
@@ -104,9 +106,18 @@ def run(root,bins):
         source.stop()
         check("SOURCE_QUIESCED",not source.running and not (source.data/"postmaster.pid").exists())
         manifest=tree_manifest(source.data)
-        copy_verified(source.data,backup/"pgdata",manifest)
         digest=manifest_digest(manifest)
-        check("COLD_BACKUP_VERIFIED",manifest_digest(tree_manifest(backup/"pgdata"))==digest)
+        if encrypted:
+            pg_key,pair_key=secrets.token_bytes(32),secrets.token_bytes(32)
+            check("DISTINCT_KEYS",len({audit,evidence_key,backup_key,joint_key,pg_key,pair_key})==6)
+            pg_blob,pg_receipt=pg_archive.create_pg_backup(source.data,pg_key)
+            pg_archive.write_bundle(backup,pg_blob,pg_receipt)
+            check("ENCRYPTED_PG_BACKUP_VERIFIED",pg_archive.read_bundle(backup,pg_receipt.snapshot_id)==(pg_blob,pg_receipt)
+                  and pg_receipt.manifest_digest==digest and not (backup/"pgdata").exists())
+            del pg_blob
+        else:
+            copy_verified(source.data,backup/"pgdata",manifest)
+            check("COLD_BACKUP_VERIFIED",manifest_digest(tree_manifest(backup/"pgdata"))==digest)
         # Later commit deliberately absent from the paired backup.
         start_existing(source)
         now+=STEP
@@ -127,11 +138,21 @@ def run(root,bins):
         source.stop()
         reject("MANIFEST_SUBSTITUTION_DENIED",lambda:verify_pair(receipt,evidence,joint,joint.tag,"0"*64,joint_key))
         reject("JOINT_TAG_SUBSTITUTION_DENIED",lambda:verify_pair(receipt,evidence,joint,"0"*64,digest,joint_key))
-        verify_tree(backup/"pgdata",manifest)
-        actual_digest=manifest_digest(tree_manifest(backup/"pgdata"))
-        verify_pair(receipt,evidence,joint,joint.tag,actual_digest,joint_key)
+        if encrypted:
+            package=pg_archive.package_tag(joint,pg_receipt,pair_key)
+            verify_pair(receipt,evidence,joint,joint.tag,pg_receipt.manifest_digest,joint_key)
+            reject("PACKAGE_TAG_SUBSTITUTION_DENIED",lambda:pg_archive.restore_pg(backup,restored.data,pg_receipt,joint,"0"*64,pg_key,pair_key))
+            reject("WRONG_PG_KEY_DENIED",lambda:pg_archive.restore_pg(backup,restored.data,pg_receipt,joint,package,secrets.token_bytes(32),pair_key))
+            check("FAILED_RESTORE_NO_DIRECTORY",not restored.data.exists())
+            actual_digest=pg_archive.restore_pg(backup,restored.data,pg_receipt,joint,package,pg_key,pair_key)
+            verify_tree(restored.data,manifest)
+            check("DECRYPTED_PG_MANIFEST_VERIFIED",actual_digest==digest)
+        else:
+            verify_tree(backup/"pgdata",manifest)
+            actual_digest=manifest_digest(tree_manifest(backup/"pgdata"))
+            verify_pair(receipt,evidence,joint,joint.tag,actual_digest,joint_key)
+            copy_verified(backup/"pgdata",restored.data,manifest)
         check("PAIRED_MANIFEST_AUTHENTICATED",True)
-        copy_verified(backup/"pgdata",restored.data,manifest)
         restored.credentials=dict(source.credentials)
         start_existing(restored)
         check("PRIVATE_SOCKET_ONLY",restored.sql(BOOTSTRAP,"SELECT inet_server_addr() IS NULL AND current_setting('listen_addresses')='';")==["t"])
@@ -153,7 +174,7 @@ def run(root,bins):
         check("CUTOFF_REVISIONS_PRESERVED",restored.sql(BOOTSTRAP,"SELECT count(*) FROM qrp_doc33.revisions;")==["2"])
         check("CUTOFF_RECEIPTS_PRESERVED",restored.sql(BOOTSTRAP,"SELECT count(*) FROM qrp_doc33.receipts;")==["2"])
         check("FORCED_RLS_PRESERVED",restored.sql(BOOTSTRAP,"SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='qrp_doc33' AND c.relname IN ('revisions','retention_policies','retention_holds') AND c.relrowsecurity AND c.relforcerowsecurity;")==["3"])
-        print("IND34C3B2_CASES="+str(passed),flush=True)
+        print(prefix+"CASES="+str(passed),flush=True)
     finally:
         try:
             restored.stop()
@@ -164,9 +185,12 @@ def run(root,bins):
 def main():
     if sys.platform!="linux" or os.geteuid()==0:
         raise RuntimeError("Linux non-root disposable runner required")
-    with tempfile.TemporaryDirectory(prefix="qrp34c3b2-",dir="/tmp") as tmp:
-        run(Path(tmp),pg_binaries())
-    print("IND34C3B2_DISPOSABLE_CLUSTERS_REMOVED=PASS")
+    if sys.argv[1:] not in ([],["--encrypted"]):
+        raise RuntimeError("Unknown recovery mode")
+    encrypted=sys.argv[1:]==["--encrypted"]
+    with tempfile.TemporaryDirectory(prefix="qrp34c3b3-" if encrypted else "qrp34c3b2-",dir="/tmp") as tmp:
+        run(Path(tmp),pg_binaries(),encrypted=encrypted)
+    print(("IND34C3B3" if encrypted else "IND34C3B2")+"_DISPOSABLE_CLUSTERS_REMOVED=PASS")
     print("STAGING_DEPLOYMENT=BLOCKED\nPRODUCTION_PROMOTION=BLOCKED")
 
 
@@ -174,5 +198,5 @@ if __name__=="__main__":
     try:
         main()
     except Exception as exc:
-        print("IND34C3B2 failed: "+str(exc) if isinstance(exc,RuntimeError) else "IND34C3B2 failed: "+type(exc).__name__,file=sys.stderr)
+        print("IND34C3 joint recovery failed: "+str(exc) if isinstance(exc,RuntimeError) else "IND34C3 joint recovery failed: "+type(exc).__name__,file=sys.stderr)
         sys.exit(1)
