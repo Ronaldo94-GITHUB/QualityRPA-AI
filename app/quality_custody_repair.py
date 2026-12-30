@@ -45,6 +45,7 @@ class AdminApproval:
     issued:int
     expires:int
     tag:str=field(repr=False)
+    credential_checkpoint:Checkpoint|None=None
 
 
 def _canonical(data):
@@ -187,14 +188,22 @@ def _approval_body(a):
             or not _hex(a.plan_digest) or type(a.issued) is not int or type(a.expires) is not int
             or not 0<a.issued<a.expires<=MAX_TIME or a.expires-a.issued>TTL):
         raise Unavailable()
-    return {"role":a.role,"plan_digest":a.plan_digest,"issued":a.issued,"expires":a.expires}
+    body={"role":a.role,"plan_digest":a.plan_digest,"issued":a.issued,"expires":a.expires}
+    if a.credential_checkpoint is not None:
+        _checkpoint(a.credential_checkpoint)
+        body["credential_checkpoint"]=asdict(a.credential_checkpoint)
+    return body
 
 
-def approve_repair(role,key,plan,now):
+def approve_repair(role,key,plan,now,*,credential_checkpoint=None):
     """Synthetic administrative signer; no claim of actual human authentication."""
     if type(plan) is not RepairPlan or _plan(plan.previous,plan.current,plan.witness_tag)!=plan or type(now) is not int:
         raise Unavailable()
-    a=AdminApproval(role,plan.digest,now,now+TTL,"")
+    if credential_checkpoint is not None:
+        _checkpoint(credential_checkpoint)
+        if credential_checkpoint.instance!=plan.current.instance:
+            raise Unavailable()
+    a=AdminApproval(role,plan.digest,now,now+TTL,"",credential_checkpoint)
     return replace(a,tag=_mac(key,b"admin-approval",_approval_body(a)))
 
 
@@ -203,10 +212,8 @@ def apply_repair(gate,witness,plan,approvals,admin_keys,now):
     try:
         if type(gate) is not PersistentRecoveryGate:
             raise Unavailable()
-        if gate._emergency is not None:
-            with gate._emergency.guard(gate._anchor.load().instance):
-                return _apply_repair(gate,witness,plan,approvals,admin_keys,now)
-        return _apply_repair(gate,witness,plan,approvals,admin_keys,now)
+        with gate._operation_guard():
+            return _apply_repair(gate,witness,plan,approvals,admin_keys,now)
     except Exception:
         raise Unavailable() from None
 
@@ -241,7 +248,8 @@ def _apply_repair(gate,witness,plan,approvals,admin_keys,now):
         roles=set()
         for a in approvals:
             body=_approval_body(a)
-            if (a.role in roles or a.plan_digest!=plan.digest or not _hex(a.tag) or not a.issued<=now<a.expires
+            if (a.role in roles or a.plan_digest!=plan.digest or a.credential_checkpoint!=gate._credential_checkpoint
+                    or not _hex(a.tag) or not a.issued<=now<a.expires
                     or not hmac.compare_digest(_mac(admin_keys[a.role],b"admin-approval",body),a.tag)):
                 raise Unavailable()
             roles.add(a.role)

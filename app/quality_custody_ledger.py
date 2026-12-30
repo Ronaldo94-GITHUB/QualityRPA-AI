@@ -4,7 +4,7 @@ SQLite and the external anchor cannot commit atomically. A mismatch is a
 blocker, never repaired automatically. Keys are returned only after the
 ledger commit and verified anchor publication.
 """
-from contextlib import closing,contextmanager
+from contextlib import closing,contextmanager,ExitStack
 from dataclasses import asdict
 import hashlib
 import hmac
@@ -27,6 +27,7 @@ APP_ID=0x51524336
 SCHEMA=1
 AUDITED_SCHEMA=2
 EMERGENCY_SCHEMA=3
+LIFECYCLE_SCHEMA=4
 MAX_EVENTS=4096
 MAX_TIME=9_999_999_999
 
@@ -151,15 +152,20 @@ class FileAnchor:
             raise Unavailable() from None
 
 
-def initialize_ledger(path,key,anchor_store,*,witness=None,admin_audit=None,admin_keys=None,emergency=None):
+def initialize_ledger(path,key,anchor_store,*,witness=None,admin_audit=None,admin_keys=None,emergency=None,credential_registry=None,credential_created=None):
     _key(key)
     path=Path(path)
     _private_directory(path.parent)
     instance=secrets.token_hex(16)
-    audited=any(x is not None for x in (witness,admin_audit,admin_keys,emergency))
+    audited=any(x is not None for x in (witness,admin_audit,admin_keys,emergency,credential_registry))
+    if credential_registry is not None:
+        if type(credential_created) is not int or not 0<credential_created<=MAX_TIME-120:
+            raise Unavailable()
+    elif credential_created is not None:
+        raise Unavailable()
     profile=None
     if audited:
-        gate=PersistentRecoveryGate(path,key,anchor_store,witness=witness,admin_audit=admin_audit,admin_keys=admin_keys,emergency=emergency)
+        gate=PersistentRecoveryGate(path,key,anchor_store,witness=witness,admin_audit=admin_audit,admin_keys=admin_keys,emergency=emergency,credential_registry=credential_registry)
         profile=gate._profile()
         if profile is None:
             raise Unavailable()
@@ -172,7 +178,7 @@ def initialize_ledger(path,key,anchor_store,*,witness=None,admin_audit=None,admi
             db.execute("PRAGMA synchronous=FULL")
             with db:
                 db.execute(f"PRAGMA application_id={APP_ID}")
-                db.execute(f"PRAGMA user_version={EMERGENCY_SCHEMA if emergency is not None else AUDITED_SCHEMA if audited else SCHEMA}")
+                db.execute(f"PRAGMA user_version={LIFECYCLE_SCHEMA if credential_registry is not None else EMERGENCY_SCHEMA if emergency is not None else AUDITED_SCHEMA if audited else SCHEMA}")
                 db.execute("CREATE TABLE meta(instance TEXT PRIMARY KEY, profile TEXT NOT NULL)" if audited
                            else "CREATE TABLE meta(instance TEXT PRIMARY KEY)")
                 db.execute("CREATE TABLE consumed(seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, registry_tag TEXT NOT NULL, binding_tag TEXT NOT NULL, approval_a TEXT NOT NULL UNIQUE, approval_b TEXT NOT NULL UNIQUE, previous TEXT NOT NULL, tag TEXT NOT NULL)")
@@ -185,6 +191,8 @@ def initialize_ledger(path,key,anchor_store,*,witness=None,admin_audit=None,admi
             admin_audit.initialize(genesis)
         if emergency is not None:
             emergency.initialize(genesis)
+        if credential_registry is not None:
+            credential_registry.initialize(instance,admin_keys,credential_created)
         anchor_store.initialize(genesis)
         if anchor_store.load()!=genesis:
             raise Unavailable()
@@ -195,7 +203,7 @@ def initialize_ledger(path,key,anchor_store,*,witness=None,admin_audit=None,admi
 
 
 class PersistentRecoveryGate:
-    def __init__(self,path,ledger_key,anchor_store,*,witness=None,admin_audit=None,admin_keys=None,emergency=None):
+    def __init__(self,path,ledger_key,anchor_store,*,witness=None,admin_audit=None,admin_keys=None,emergency=None,credential_registry=None,credential_checkpoint=None):
         _key(ledger_key)
         self.path=Path(path)
         self._key=ledger_key
@@ -237,7 +245,37 @@ class PersistentRecoveryGate:
                    admin_audit._anchor.root,emergency.root,emergency._anchor.root)
             if len({p.resolve() for p in roots})!=len(roots):
                 raise Unavailable()
+        self._credential_registry=credential_registry
+        self._credential_checkpoint=credential_checkpoint
+        if credential_registry is not None:
+            from app.quality_admin_credential_registry import AdminCredentialRegistry
+            if type(credential_registry) is not AdminCredentialRegistry or emergency is None:
+                raise Unavailable()
+            credential_registry.assert_separate(self._key,witness._key,admin_audit._key,
+                                                emergency._key,emergency._authority,*self._admin_keys.values())
+            roots=(*roots,credential_registry.root,credential_registry._anchor.root)
+            if len({p.resolve() for p in roots})!=len(roots):
+                raise Unavailable()
+            if credential_checkpoint is not None:
+                _checkpoint(credential_checkpoint)
+        elif credential_checkpoint is not None:
+            raise Unavailable()
         _private_directory(self.path.parent)
+
+    @contextmanager
+    def _operation_guard(self):
+        # Lock order: emergency -> credential lifecycle -> SQLite -> external
+        # checkpoints. Rotation never acquires the emergency or SQLite lock.
+        with ExitStack() as stack:
+            instance=self._anchor.load().instance
+            if self._emergency is not None:
+                stack.enter_context(self._emergency.guard(instance))
+            if self._credential_registry is not None:
+                _checkpoint(self._credential_checkpoint)
+                if self._credential_checkpoint.instance!=instance:
+                    raise Unavailable()
+                stack.enter_context(self._credential_registry.guard(self._credential_checkpoint,self._admin_keys))
+            yield
 
     def _profile(self):
         if self._admin_keys is None:
@@ -252,6 +290,12 @@ class PersistentRecoveryGate:
         if self._emergency is not None:
             fields.append([str(self._emergency.root.resolve()),str(self._emergency._anchor.root.resolve()),
                            fingerprint(self._emergency._key),fingerprint(self._emergency._authority)])
+        if self._credential_registry is not None:
+            registry=self._credential_registry
+            fields[3]=["versioned-roles",list(ROLES)]
+            fields.append([str(registry.root.resolve()),str(registry._anchor.root.resolve()),
+                           fingerprint(registry._key),
+                           [[r,fingerprint(k)] for r,k in sorted(registry._authorities.items())]])
         return _mac(self._key,b"mandatory-audit-profile",fields)
 
     def _genesis(self,db,instance):
@@ -260,8 +304,9 @@ class PersistentRecoveryGate:
             if self._admin_keys is not None or db.execute("SELECT instance FROM meta LIMIT 2").fetchall()!=[(instance,)]:
                 raise Unavailable()
             return _mac(self._key,b"genesis",[instance])
-        if schema in (AUDITED_SCHEMA,EMERGENCY_SCHEMA):
-            if (schema==EMERGENCY_SCHEMA)!=(self._emergency is not None):
+        if schema in (AUDITED_SCHEMA,EMERGENCY_SCHEMA,LIFECYCLE_SCHEMA):
+            if ((schema in (EMERGENCY_SCHEMA,LIFECYCLE_SCHEMA))!=(self._emergency is not None)
+                    or (schema==LIFECYCLE_SCHEMA)!=(self._credential_registry is not None)):
                 raise Unavailable()
             profile=self._profile()
             if profile is None or db.execute("SELECT instance,profile FROM meta LIMIT 2").fetchall()!=[(instance,profile)]:
@@ -301,10 +346,8 @@ class PersistentRecoveryGate:
     def resolve(self,**kwargs):
         """Single use of EACH approval, across restarts and concurrent handles."""
         try:
-            if self._emergency is not None:
-                with self._emergency.guard(self._anchor.load().instance):
-                    return self._resolve(**kwargs)
-            return self._resolve(**kwargs)
+            with self._operation_guard():
+                return self._resolve(**kwargs)
         except Exception:
             raise Unavailable() from None
 
@@ -327,6 +370,8 @@ class PersistentRecoveryGate:
                 self._admin_audit.assert_separate(*keys)
             if self._emergency is not None:
                 self._emergency.assert_separate(*keys)
+            if self._credential_registry is not None:
+                self._credential_registry.assert_separate(*keys)
             if self._admin_keys is not None and any(
                     hmac.compare_digest(k,admin) for k in keys for admin in self._admin_keys.values()):
                 raise Unavailable()

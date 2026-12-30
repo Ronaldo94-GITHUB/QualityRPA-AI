@@ -612,3 +612,159 @@ class AdminRepairTests(unittest.TestCase):
         with self.assertRaises(Unavailable):
             self.gate.resolve(**{**self.args,"approvals":self.pair(152),"now":152})
         self.assertEqual(self.anchor.load().count,1)
+
+    def versioned_gate(self):
+        from app.quality_admin_repair_audit import AdminRepairAudit
+        from app.quality_custody_emergency import EmergencyStop
+        from app.quality_admin_credential_registry import AdminCredentialRegistry,AUTHORITIES
+        for name in ("v-ledger","v-anchor","v-witness","v-audit","v-audit-anchor",
+                     "v-stop","v-stop-anchor","v-registry","v-registry-anchor"):
+            (self.root/name).mkdir(mode=0o700)
+        self.path=self.root/"v-ledger"/"consumed.sqlite"
+        self.anchor=FileAnchor(self.root/"v-anchor")
+        self.witness=WitnessStore(self.root/"v-witness",self.witness_key)
+        self.version_audit=AdminRepairAudit(self.root/"v-audit",secrets.token_bytes(32),FileAnchor(self.root/"v-audit-anchor"))
+        self.emergency_key=secrets.token_bytes(32)
+        self.version_stop=EmergencyStop(self.root/"v-stop",secrets.token_bytes(32),self.emergency_key,
+                                         FileAnchor(self.root/"v-stop-anchor"))
+        self.lifecycle_keys={r:secrets.token_bytes(32) for r in AUTHORITIES}
+        self.registry=AdminCredentialRegistry(self.root/"v-registry",secrets.token_bytes(32),self.lifecycle_keys,
+                                               FileAnchor(self.root/"v-registry-anchor"))
+        self.genesis=initialize_ledger(self.path,self.ledger_key,self.anchor,witness=self.witness,
+                                       admin_audit=self.version_audit,admin_keys=self.admin,emergency=self.version_stop,
+                                       credential_registry=self.registry,credential_created=100)
+        self.credential_checkpoint=self.registry.inspect(self.genesis.instance)["checkpoint"]
+        self.gate=self.reopen_versioned()
+        return self.registry
+
+    def reopen_versioned(self,keys=None,checkpoint=None,**options):
+        kwargs=dict(witness=self.witness,admin_audit=self.version_audit,admin_keys=self.admin if keys is None else keys,
+                    emergency=self.version_stop,credential_registry=self.registry,
+                    credential_checkpoint=self.credential_checkpoint if checkpoint is None else checkpoint)
+        kwargs.update(options)
+        return PersistentRecoveryGate(self.path,self.ledger_key,FileAnchor(self.anchor.root),**kwargs)
+
+    def change_role(self,role,action,at,key=None):
+        from app.quality_admin_credential_registry import approve_change,AUTHORITIES
+        plan=self.registry.plan(self.genesis.instance,role,action,at,replacement_key=key)
+        approvals=tuple(approve_change(r,self.lifecycle_keys[r],plan,at) for r in AUTHORITIES)
+        return self.registry.apply(plan,approvals,at,replacement_key=key)
+
+    def version_admins(self,plan,at,keys=None,checkpoint=None):
+        keys=self.admin if keys is None else keys
+        checkpoint=self.credential_checkpoint if checkpoint is None else checkpoint
+        return tuple(approve_repair(r,keys[r],plan,at,credential_checkpoint=checkpoint) for r in ROLES)
+
+    def test_versioned_profile_rotation_requires_new_role_and_checkpoint(self):
+        self.versioned_gate()
+        key=secrets.token_bytes(32)
+        latest=self.change_role(ROLES[0],"rotate",149,key)
+        with self.assertRaises(Unavailable):
+            self.gate.resolve(**self.args)
+        wrong=self.reopen_versioned(checkpoint=latest)
+        with self.assertRaises(Unavailable):
+            wrong.resolve(**self.args)
+        self.gate=self.reopen_versioned(keys={**self.admin,ROLES[0]:key},checkpoint=latest)
+        self.gate.resolve(**self.args)
+        self.assertEqual(self.anchor.load().count,1)
+
+    def test_versioned_profile_revocation_blocks_until_replacement(self):
+        self.versioned_gate()
+        latest=self.change_role(ROLES[0],"revoke",148)
+        with self.assertRaises(Unavailable):
+            self.reopen_versioned(checkpoint=latest).resolve(**self.args)
+        key=secrets.token_bytes(32)
+        current=self.change_role(ROLES[0],"rotate",149,key)
+        self.reopen_versioned(keys={**self.admin,ROLES[0]:key},checkpoint=current).resolve(**self.args)
+        self.assertEqual(self.anchor.load().count,1)
+
+    def test_versioned_profile_omission_downgrade_and_missing_checkpoint(self):
+        self.versioned_gate()
+        omitted=self.reopen_versioned(credential_registry=None,credential_checkpoint=None)
+        with self.assertRaises(Unavailable):
+            omitted.resolve(**self.args)
+        with self.assertRaises(Unavailable):
+            self.reopen_versioned(credential_checkpoint=None).resolve(**self.args)
+        with sqlite3.connect(self.path) as db:
+            db.execute("PRAGMA user_version=3")
+        with self.assertRaises(Unavailable):
+            omitted.resolve(**self.args)
+
+    def test_versioned_repair_rejects_pre_rotation_approval_even_from_unchanged_role(self):
+        self.versioned_gate()
+        plan=self.plan()
+        old=self.version_admins(plan,151)
+        key=secrets.token_bytes(32)
+        latest=self.change_role(ROLES[0],"rotate",152,key)
+        with self.assertRaises(Unavailable):
+            self.apply(plan,old,now=152)
+        updated={**self.admin,ROLES[0]:key}
+        self.gate=self.reopen_versioned(keys=updated,checkpoint=latest)
+        new=self.version_admins(plan,153,keys=updated,checkpoint=latest)
+        with self.assertRaises(Unavailable):
+            self.apply(plan,(new[0],old[1]),now=153,keys=updated)
+        with self.assertRaises(Unavailable):
+            self.apply(plan,tuple(approve_repair(r,updated[r],plan,153) for r in ROLES),now=153,keys=updated)
+        self.assertFalse(self.apply(plan,new,now=153,keys=updated)["keys_released"])
+        self.assertEqual(self.version_audit.inspect(self.genesis.instance)["events"],2)
+        self.gate.resolve(**{**self.args,"approvals":self.pair(154),"now":154})
+        self.assertEqual(self.anchor.load().count,2)
+
+    def test_versioned_emergency_freeze_survives_rotation(self):
+        self.versioned_gate()
+        self.version_stop.freeze(self.freeze_request(149),149)
+        key=secrets.token_bytes(32)
+        latest=self.change_role(ROLES[0],"rotate",149,key)
+        with self.assertRaises(Unavailable):
+            self.reopen_versioned(keys={**self.admin,ROLES[0]:key},checkpoint=latest).resolve(**self.args)
+        self.assertTrue(self.version_stop.inspect(self.genesis.instance)["frozen"])
+
+    def test_versioned_registry_corruption_blocks_recovery(self):
+        self.versioned_gate()
+        (self.registry.root/"genesis.json").write_bytes(b"{}")
+        with self.assertRaises(Unavailable):
+            self.gate.resolve(**self.args)
+
+    def test_versioned_registry_key_replacement_denied(self):
+        from app.quality_admin_credential_registry import AdminCredentialRegistry
+        self.versioned_gate()
+        replacement=AdminCredentialRegistry(self.registry.root,secrets.token_bytes(32),self.lifecycle_keys,
+                                              self.registry._anchor)
+        with self.assertRaises(Unavailable):
+            self.reopen_versioned(credential_registry=replacement).resolve(**self.args)
+
+    def test_versioned_rotation_serializes_inflight_custody_release(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        self.versioned_gate()
+        entered,finish=Event(),Event()
+        original=self.gate._anchor.compare_and_set
+        key=secrets.token_bytes(32)
+        def paused(previous,current):
+            entered.set()
+            if not finish.wait(2):
+                raise Unavailable()
+            original(previous,current)
+        with patch.object(self.gate._anchor,"compare_and_set",side_effect=paused):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                running=pool.submit(self.gate.resolve,**self.args)
+                try:
+                    self.assertTrue(entered.wait(2))
+                    changed=pool.submit(self.change_role,ROLES[0],"rotate",151,key)
+                    self.assertFalse(changed.done())
+                finally:
+                    finish.set()
+                running.result(timeout=3)
+                latest=changed.result(timeout=3)
+        fresh={**self.args,"approvals":self.pair(152),"now":152}
+        with self.assertRaises(Unavailable):
+            self.gate.resolve(**fresh)
+        self.reopen_versioned(keys={**self.admin,ROLES[0]:key},checkpoint=latest).resolve(**fresh)
+        self.assertEqual(self.anchor.load().count,2)
+
+    def test_versioned_role_keys_cannot_replace_other_control_keys(self):
+        self.versioned_gate()
+        latest=self.change_role(ROLES[0],"rotate",149,self.witness_key)
+        with self.assertRaises(Unavailable):
+            self.reopen_versioned(keys={**self.admin,ROLES[0]:self.witness_key},checkpoint=latest)
+        self.assertEqual(self.anchor.load(),self.genesis)
