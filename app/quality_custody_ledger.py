@@ -25,6 +25,7 @@ from app.recovery_drill import _private_directory,_read_bounded,_write_exclusive
 DOMAIN=b"QualityRPA/IND34-C3-B6/custody-ledger/v1"
 APP_ID=0x51524336
 SCHEMA=1
+AUDITED_SCHEMA=2
 MAX_EVENTS=4096
 MAX_TIME=9_999_999_999
 
@@ -149,12 +150,20 @@ class FileAnchor:
             raise Unavailable() from None
 
 
-def initialize_ledger(path,key,anchor_store):
+def initialize_ledger(path,key,anchor_store,*,witness=None,admin_audit=None,admin_keys=None):
     _key(key)
     path=Path(path)
     _private_directory(path.parent)
     instance=secrets.token_hex(16)
-    genesis=Checkpoint(instance,0,_mac(key,b"genesis",[instance]))
+    audited=any(x is not None for x in (witness,admin_audit,admin_keys))
+    profile=None
+    if audited:
+        gate=PersistentRecoveryGate(path,key,anchor_store,witness=witness,admin_audit=admin_audit,admin_keys=admin_keys)
+        profile=gate._profile()
+        if profile is None:
+            raise Unavailable()
+    genesis=Checkpoint(instance,0,_mac(key,b"genesis-audited",[instance,profile]) if audited
+                       else _mac(key,b"genesis",[instance]))
     try:
         _write_exclusive(path,b"")
         with closing(sqlite3.connect(path,timeout=3)) as db:
@@ -162,11 +171,17 @@ def initialize_ledger(path,key,anchor_store):
             db.execute("PRAGMA synchronous=FULL")
             with db:
                 db.execute(f"PRAGMA application_id={APP_ID}")
-                db.execute(f"PRAGMA user_version={SCHEMA}")
-                db.execute("CREATE TABLE meta(instance TEXT PRIMARY KEY)")
+                db.execute(f"PRAGMA user_version={AUDITED_SCHEMA if audited else SCHEMA}")
+                db.execute("CREATE TABLE meta(instance TEXT PRIMARY KEY, profile TEXT NOT NULL)" if audited
+                           else "CREATE TABLE meta(instance TEXT PRIMARY KEY)")
                 db.execute("CREATE TABLE consumed(seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, registry_tag TEXT NOT NULL, binding_tag TEXT NOT NULL, approval_a TEXT NOT NULL UNIQUE, approval_b TEXT NOT NULL UNIQUE, previous TEXT NOT NULL, tag TEXT NOT NULL)")
-                db.execute("INSERT INTO meta VALUES(?)",(instance,))
+                if audited:
+                    db.execute("INSERT INTO meta VALUES(?,?)",(instance,profile))
+                else:
+                    db.execute("INSERT INTO meta VALUES(?)",(instance,))
         _sync_directory(path.parent)
+        if audited:
+            admin_audit.initialize(genesis)
         anchor_store.initialize(genesis)
         if anchor_store.load()!=genesis:
             raise Unavailable()
@@ -177,7 +192,7 @@ def initialize_ledger(path,key,anchor_store):
 
 
 class PersistentRecoveryGate:
-    def __init__(self,path,ledger_key,anchor_store,*,witness=None,admin_audit=None):
+    def __init__(self,path,ledger_key,anchor_store,*,witness=None,admin_audit=None,admin_keys=None):
         _key(ledger_key)
         self.path=Path(path)
         self._key=ledger_key
@@ -199,7 +214,42 @@ class PersistentRecoveryGate:
             roots=(self.path.parent,anchor_store.root,witness.root,admin_audit.root,admin_audit._anchor.root)
             if len({p.resolve() for p in roots})!=len(roots):
                 raise Unavailable()
+        self._admin_keys=None
+        if admin_keys is not None:
+            from app.quality_custody_repair import ROLES
+            if admin_audit is None or type(admin_keys) is not dict or set(admin_keys)!=set(ROLES):
+                raise Unavailable()
+            for k in admin_keys.values():
+                _key(k)
+            if len({self._key,*admin_keys.values(),witness._key,admin_audit._key})!=5:
+                raise Unavailable()
+            self._admin_keys=dict(admin_keys)
         _private_directory(self.path.parent)
+
+    def _profile(self):
+        if self._admin_keys is None:
+            return None
+        # Bind the selected local trust stores and role keys without exporting
+        # them. An audited ledger cannot reopen with an omitted or new profile.
+        from app.quality_custody_repair import ROLES
+        roots=[self.path,self._anchor.root,self._witness.root,self._admin_audit.root,self._admin_audit._anchor.root]
+        return _mac(self._key,b"mandatory-audit-profile",[
+            [str(p.resolve()) for p in roots],
+            fingerprint(self._witness._key),fingerprint(self._admin_audit._key),
+            [[r,fingerprint(self._admin_keys[r])] for r in ROLES]])
+
+    def _genesis(self,db,instance):
+        schema=db.execute("PRAGMA user_version").fetchone()[0]
+        if schema==SCHEMA:
+            if self._admin_keys is not None or db.execute("SELECT instance FROM meta LIMIT 2").fetchall()!=[(instance,)]:
+                raise Unavailable()
+            return _mac(self._key,b"genesis",[instance])
+        if schema==AUDITED_SCHEMA:
+            profile=self._profile()
+            if profile is None or db.execute("SELECT instance,profile FROM meta LIMIT 2").fetchall()!=[(instance,profile)]:
+                raise Unavailable()
+            return _mac(self._key,b"genesis-audited",[instance,profile])
+        raise Unavailable()
 
     def __repr__(self):
         return "<PersistentRecoveryGate redacted>"
@@ -208,11 +258,9 @@ class PersistentRecoveryGate:
         _checkpoint(expected)
         schema=db.execute("SELECT name,type FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'").fetchall()
         if (db.execute("PRAGMA application_id").fetchone()[0]!=APP_ID
-                or db.execute("PRAGMA user_version").fetchone()[0]!=SCHEMA
-                or set(schema)!={("meta","table"),("consumed","table")}
-                or db.execute("SELECT instance FROM meta LIMIT 2").fetchall()!=[(expected.instance,)]):
+                or set(schema)!={("meta","table"),("consumed","table")}):
             raise Unavailable()
-        head=_mac(self._key,b"genesis",[expected.instance])
+        head=self._genesis(db,expected.instance)
         used=set()
         count=0
         last_at=0
@@ -250,6 +298,9 @@ class PersistentRecoveryGate:
                 self._witness.assert_separate(*keys)
             if self._admin_audit is not None:
                 self._admin_audit.assert_separate(*keys)
+            if self._admin_keys is not None and any(
+                    hmac.compare_digest(k,admin) for k in keys for admin in self._admin_keys.values()):
+                raise Unavailable()
             info=self.path.lstat()
             if (not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or info.st_uid!=os.geteuid()
                     or stat.S_IMODE(info.st_mode)&0o077):

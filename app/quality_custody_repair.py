@@ -143,8 +143,7 @@ def _inspect_locked(db,gate,witness):
     current=Checkpoint(previous.instance,row[0],row[1])
     gate._verify(db,current)
     if previous.count==0:
-        from app.quality_custody_ledger import _mac as ledger_mac
-        prefix=ledger_mac(gate._key,b"genesis",[previous.instance])
+        prefix=gate._genesis(db,previous.instance)
     else:
         prefix_row=db.execute("SELECT tag FROM consumed WHERE seq=?",(previous.count,)).fetchone()
         if prefix_row is None:
@@ -214,6 +213,9 @@ def apply_repair(gate,witness,plan,approvals,admin_keys,now):
         for k in admin_keys.values():
             _key(k)
         if len({gate._key,*admin_keys.values()})!=3:
+            raise Unavailable()
+        if gate._admin_keys is not None and any(
+                not hmac.compare_digest(admin_keys[r],gate._admin_keys[r]) for r in ROLES):
             raise Unavailable()
         witness.assert_separate(gate._key,*admin_keys.values())
         audit=gate._admin_audit

@@ -305,3 +305,112 @@ class AdminRepairTests(unittest.TestCase):
         with self.assertRaises(Unavailable):
             self.apply(plan)
         self.assertEqual(audit.inspect(self.genesis.instance)["events"],0)
+
+    def pinned_gate(self):
+        from app.quality_admin_repair_audit import AdminRepairAudit
+        for name in ("pinned-ledger","pinned-anchor","pinned-witness","pinned-audit","pinned-audit-anchor"):
+            (self.root/name).mkdir(mode=0o700)
+        self.path=self.root/"pinned-ledger"/"consumed.sqlite"
+        self.anchor=FileAnchor(self.root/"pinned-anchor")
+        self.witness=WitnessStore(self.root/"pinned-witness",self.witness_key)
+        audit=AdminRepairAudit(self.root/"pinned-audit",secrets.token_bytes(32),
+                               FileAnchor(self.root/"pinned-audit-anchor"))
+        self.genesis=initialize_ledger(self.path,self.ledger_key,self.anchor,witness=self.witness,
+                                       admin_audit=audit,admin_keys=self.admin)
+        self.gate=PersistentRecoveryGate(self.path,self.ledger_key,self.anchor,witness=self.witness,
+                                         admin_audit=audit,admin_keys=self.admin)
+        return audit
+
+    def test_pinned_profile_normal_recovery_and_reopen(self):
+        audit=self.pinned_gate()
+        self.gate.resolve(**self.args)
+        reopened=PersistentRecoveryGate(self.path,self.ledger_key,FileAnchor(self.anchor.root),
+                                         witness=self.witness,admin_audit=audit,admin_keys=self.admin)
+        with self.assertRaises(Unavailable):
+            reopened.resolve(**self.args)
+        reopened.resolve(**{**self.args,"approvals":self.pair(152),"now":152})
+        self.assertEqual(self.anchor.load().count,2)
+
+    def test_pinned_profile_cannot_omit_audit_or_admin_keys(self):
+        audit=self.pinned_gate()
+        for options in ({},{"witness":self.witness},{"witness":self.witness,"admin_audit":audit}):
+            gate=PersistentRecoveryGate(self.path,self.ledger_key,self.anchor,**options)
+            with self.subTest(mode=len(options)),self.assertRaises(Unavailable):
+                gate.resolve(**self.args)
+        self.assertEqual(self.anchor.load(),self.genesis)
+
+    def test_pinned_profile_rejects_substituted_admin_keys(self):
+        audit=self.pinned_gate()
+        substituted={r:secrets.token_bytes(32) for r in ROLES}
+        gate=PersistentRecoveryGate(self.path,self.ledger_key,self.anchor,witness=self.witness,
+                                    admin_audit=audit,admin_keys=substituted)
+        with self.assertRaises(Unavailable):
+            gate.resolve(**self.args)
+        plan=self.plan()
+        approvals=tuple(approve_repair(r,substituted[r],plan,151) for r in ROLES)
+        with self.assertRaises(Unavailable):
+            self.apply(plan,approvals,keys=substituted)
+        self.assertEqual(audit.inspect(self.genesis.instance)["events"],0)
+
+    def test_pinned_profile_rejects_replaced_witness_key(self):
+        audit=self.pinned_gate()
+        replacement=WitnessStore(self.witness.root,secrets.token_bytes(32))
+        gate=PersistentRecoveryGate(self.path,self.ledger_key,self.anchor,witness=replacement,
+                                    admin_audit=audit,admin_keys=self.admin)
+        with self.assertRaises(Unavailable):
+            gate.resolve(**self.args)
+
+    def test_pinned_profile_rejects_new_audit_root(self):
+        from app.quality_admin_repair_audit import AdminRepairAudit
+        audit=self.pinned_gate()
+        for name in ("other-audit","other-audit-anchor"):
+            (self.root/name).mkdir(mode=0o700)
+        replacement=AdminRepairAudit(self.root/"other-audit",audit._key,FileAnchor(self.root/"other-audit-anchor"))
+        replacement.initialize(self.genesis)
+        gate=PersistentRecoveryGate(self.path,self.ledger_key,self.anchor,witness=self.witness,
+                                    admin_audit=replacement,admin_keys=self.admin)
+        with self.assertRaises(Unavailable):
+            gate.resolve(**self.args)
+
+    def test_pinned_profile_schema_downgrade_denied(self):
+        self.pinned_gate()
+        with sqlite3.connect(self.path) as db:
+            db.execute("PRAGMA user_version=1")
+        gate=PersistentRecoveryGate(self.path,self.ledger_key,self.anchor)
+        with self.assertRaises(Unavailable):
+            gate.resolve(**self.args)
+        with self.assertRaises(Unavailable):
+            self.gate.resolve(**self.args)
+
+    def test_pinned_profile_metadata_tamper_denied(self):
+        self.pinned_gate()
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE meta SET profile=?",("0"*64,))
+        with self.assertRaises(Unavailable):
+            self.gate.resolve(**self.args)
+
+    def test_pinned_profile_repair_then_new_pair(self):
+        audit=self.pinned_gate()
+        plan=self.plan()
+        self.assertEqual(plan.previous,self.genesis)
+        with self.assertRaises(Unavailable):
+            inspect_repair(PersistentRecoveryGate(self.path,self.ledger_key,self.anchor,witness=self.witness),self.witness)
+        self.apply(plan)
+        self.assertEqual(audit.inspect(self.genesis.instance)["events"],2)
+        with self.assertRaises(Unavailable):
+            self.gate.resolve(**self.args)
+        self.gate.resolve(**{**self.args,"approvals":self.pair(152),"now":152})
+        self.assertEqual(self.anchor.load().count,2)
+
+    def test_pinned_profile_partial_initialization_refused(self):
+        (self.root/"partial-anchor").mkdir(mode=0o700)
+        partial=self.root/"ledger"/"partial.sqlite"
+        with self.assertRaises(Unavailable):
+            initialize_ledger(partial,self.ledger_key,FileAnchor(self.root/"partial-anchor"),witness=self.witness)
+        self.assertFalse(partial.exists())
+
+    def test_pinned_profile_role_key_collision_denied(self):
+        audit=self.pinned_gate()
+        with self.assertRaises(Unavailable):
+            PersistentRecoveryGate(self.path,self.ledger_key,self.anchor,witness=self.witness,admin_audit=audit,
+                                   admin_keys={r:self.admin[ROLES[0]] for r in ROLES})
