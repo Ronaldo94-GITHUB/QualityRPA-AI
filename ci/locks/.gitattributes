@@ -1,0 +1,2 @@
+# Preserve reviewed lock bytes on Windows and Linux.
+*.txt text eol=lf

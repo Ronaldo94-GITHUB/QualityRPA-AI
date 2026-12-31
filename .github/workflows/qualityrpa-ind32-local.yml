@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - design/qualityrpa-ind32a-pilot
+      - lab/qualityrpa-b19b-integrated-ci
 
 permissions:
   contents: read
@@ -50,10 +51,23 @@ jobs:
           python-version: '3.12.10'
       - name: Create disposable environment and install pinned dependencies
         run: |
+          python -m scripts.verify_hashed_lock ci/locks/linux-x64-py312.txt
           python -m venv .venv
           .venv/bin/python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps --require-hashes -r ci/pip-bootstrap.txt
-          .venv/bin/python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: -r requirements.txt -c ci/constraints.txt
+          .venv/bin/python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --require-hashes -r ci/locks/linux-x64-py312.txt
           .venv/bin/python -m pip check
+          .venv/bin/python -m scripts.verify_hashed_lock ci/locks/linux-x64-py312.txt --installed
+      - name: B18 dependency inventory and targeted AST policy
+        run: |
+          .venv/bin/python -m scripts.ci_supply_chain
+          .venv/bin/python -m unittest discover -s tests -p test_verify_hashed_lock.py -v
+          .venv/bin/python -m unittest discover -s tests -p test_hashed_install_offline.py -v
+          .venv/bin/python -m unittest discover -s tests -p test_b18_workflow_contract.py -v
+      - name: B18 integrated trusted time and audit regression
+        run: |
+          .venv/bin/python -m unittest discover -s tests -p 'test_trusted*.py' -v
+          .venv/bin/python -m unittest discover -s tests -p test_quality_audit_minimization.py -v
+          .venv/bin/python -m unittest discover -s tests -p test_b18_integrated_controls.py -v
       - name: Synthetic MFA review and existing audit privacy regression
         run: |
           .venv/bin/python -m pytest tests/test_quality_review.py tests/test_identity_audit_chain.py tests/test_privacy_controls.py tests/test_quality_target.py tests/test_quality_execution.py tests/test_quality_approval_proof.py tests/test_quality_reconciliation.py tests/test_quality_versioned_proof.py tests/test_quality_scoped_roles.py tests/test_quality_evidence.py tests/test_quality_process_boundary.py tests/test_quality_document_lifecycle.py tests/test_quality_document_families.py tests/test_quality_document_proof.py tests/test_quality_signed_families.py tests/test_quality_document_reconciliation.py tests/test_quality_family_receipts.py tests/test_quality_document_process.py tests/test_quality_document_adversarial.py tests/test_quality_document_evidence.py tests/test_quality_document_capacity.py tests/test_quality_document_recovery.py tests/test_quality_document_recovery_plan.py tests/test_quality_document_retention.py tests/test_quality_document_retention_inventory.py tests/test_quality_retention_review.py tests/test_quality_retention_inventory_reader.py tests/test_quality_retention_recovery.py tests/test_quality_retention_backup.py tests/test_quality_retention_joint_recovery.py tests/test_quality_retention_pg_backup.py tests/test_quality_recovery_key_lifecycle.py tests/test_retention_custodian_process.py tests/test_quality_custody_ledger.py tests/test_quality_custody_repair.py tests/test_quality_admin_credential_registry.py tests/test_quality_operational_readiness.py -q

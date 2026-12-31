@@ -1,0 +1,54 @@
+name: QualityRPA B18 - independent supply chain evidence
+on:
+  push:
+    branches:
+      - design/qualityrpa-ind32a-pilot
+permissions:
+  contents: read
+concurrency:
+  group: qualityrpa-b18-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  security-windows:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout full history, read only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Configure Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12.10'
+      - name: Require reviewed Windows runtime lock before installation
+        run: python -m scripts.verify_hashed_lock ci/locks/windows-x64-py312.txt
+      - name: Install verified dependency artifacts
+        run: |
+          python -m venv .venv
+          .venv/Scripts/python.exe -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps --require-hashes -r ci/pip-bootstrap.txt
+          .venv/Scripts/python.exe -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --require-hashes -r ci/locks/windows-x64-py312.txt
+          .venv/Scripts/python.exe -m pip check
+          .venv/Scripts/python.exe -m scripts.verify_hashed_lock ci/locks/windows-x64-py312.txt --installed
+      - name: Verify inventory and targeted AST policy
+        run: .venv/Scripts/python.exe -m scripts.ci_supply_chain
+      - name: Regression and strict dependency lock tests
+        run: |
+          .venv/Scripts/python.exe -m unittest discover -s tests -p test_verify_hashed_lock.py -v
+          .venv/Scripts/python.exe -m unittest discover -s tests -p test_hashed_install_offline.py -v
+          .venv/Scripts/python.exe -m unittest discover -s tests -p test_ci_supply_chain.py -v
+          .venv/Scripts/python.exe -m unittest discover -s tests -p test_security_audit_reporting.py -v
+          .venv/Scripts/python.exe -m unittest discover -s tests -p test_b18_workflow_contract.py -v
+      - name: Full reachable history and vulnerability scanners
+        if: success()
+        run: .venv/Scripts/python.exe -m scripts.local_security_audit
+      - name: Preserve repository boundary
+        if: always()
+        run: |
+          test -z "$(git status --porcelain)"
+          echo 'STAGING_DEPLOYMENT=BLOCKED'
+          echo 'PRODUCTION_PROMOTION=BLOCKED'

@@ -5,9 +5,9 @@ from types import MappingProxyType
 
 from app.ai_secure_boundary import SecureBoundaryStore, _guard_event
 from app.audit_integrity import Checkpoint
-from app.identity import Denied, Forbidden, Unavailable, _initialize, _validate_demo
+from app.identity import AUDIT_TTL, Denied, Forbidden, Unavailable, _initialize, _validate_demo
 from app.identity_mfa import TOTP_RE
-from app.identity_audit_chain import _check_key, _configure_audited, _sign
+from app.identity_audit_chain import SIMPLE, _check_key, _configure_audited, _sign
 
 SCHEMA = 9
 DOMAIN = b"QualityRPA/IND29-A/privacy/v1"
@@ -23,6 +23,21 @@ EVENTS = frozenset({
     "privacy_preferences_expired", "privacy_exported", "privacy_account_closed",
     "privacy_closure_denied",
 })
+# Identity administrators see only explicitly classified, payload-free events.
+# Subclass operational event families remain private by default.
+IDENTITY_AUDIT_EVENTS = SIMPLE | EVENTS
+
+def _audit_export_category(event):
+    if event in IDENTITY_AUDIT_EVENTS:
+        return event
+    if event.startswith("rbac:"):
+        # Existing authenticated RBAC event grammar has a bounded category
+        # and optional record-ID suffix; preserve the category only.
+        return ":".join(event.split(":")[:4])
+    if event.startswith("q32:"):
+        return "quality_review_activity"
+    return "operational_activity"
+
 NOTICE = MappingProxyType({
     "finalidade": PURPOSE, "versao": VERSION,
     "campos": ("idioma", "layout"), "retencao_dias": 30,
@@ -222,6 +237,21 @@ class PrivacyStore(SecureBoundaryStore):
                 self._audit(db, now, tenant, user, "privacy_preferences_expired")
             return {"excluidos": len(rows)}
 
+    def list_audit(self, token):
+        """Tenant identity events only; operational events require their own view."""
+        events = tuple(sorted(IDENTITY_AUDIT_EVENTS))
+        placeholders = ",".join("?" for _ in events)
+        with self._transaction() as db:
+            now = self._now()
+            self._clock_guard(db, now)
+            p = self._principal(db, token, now, "auditoria.listar")
+            rows = db.execute(
+                "SELECT at,username,event FROM identity_audit WHERE tenant=? AND at>=? "
+                "AND event IN (" + placeholders + ") ORDER BY id DESC LIMIT 100",
+                (p.tenant, now-AUDIT_TTL, *events))
+            return [{"momento_unix": r["at"], "usuario_demo": r["username"],
+                     "evento": r["event"]} for r in rows]
+
     def export_my_data(self, token):
         """Bounded JSON-compatible export of explicitly selected own data."""
         with self._transaction() as db:
@@ -239,7 +269,7 @@ class PrivacyStore(SecureBoundaryStore):
             counts = {}
             for row in db.execute("SELECT event FROM identity_audit WHERE tenant=? AND username=?", (p.tenant, p.user)):
                 event = row[0]
-                category = ":".join(event.split(":")[:4]) if event.startswith("rbac:") else event
+                category = _audit_export_category(event)
                 counts[category] = counts.get(category, 0) + 1
             self._audit(db, now, p.tenant, p.user, "privacy_exported")
             return {"modo": "piloto_local_sintetico", "gerado_unix": now,

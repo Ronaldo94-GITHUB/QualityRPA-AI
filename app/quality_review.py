@@ -8,7 +8,7 @@ import secrets
 from types import MappingProxyType
 
 from app.audit_integrity import Checkpoint
-from app.identity import Denied, Forbidden, Limited, Unavailable, _initialize, _validate_demo
+from app.identity import AUDIT_TTL, Denied, Forbidden, Limited, Unavailable, _initialize, _validate_demo
 from app.identity_audit_chain import _check_key, _sign
 from app.identity_mfa import TOTP_RE
 from app.privacy_controls import PrivacyStore, _configure_privacy, _privacy_event
@@ -127,6 +127,48 @@ class QualityReviewStore(PrivacyStore):
         return {"intencao_demo": identifier, "estado": state, "dados_sinteticos": True,
                 "execucao_operacional": False, "autorizacao_de_execucao": False,
                 "postgresql_alterado": False, "producao_autorizada": False}
+
+    def review_audit(self, token, module):
+        """Minimized q32 review events: explicit tenant, module and audit role.
+        Does not expose record IDs, generation, unscoped denials, or capabilities.
+        """
+        if type(module) is not str or module not in ("nao-conformidades", "auditorias-qualidade"):
+            raise Forbidden()
+        result = None
+        with self._transaction() as db:
+            now = self._now()
+            self._clock_guard(db, now)
+            p = self._principal(db, token, now, "modulos.consultar")
+            if ("auditar" in allowed_actions(p.role, module)
+                    and self._module_granted(db, p.tenant, p.user, module)):
+                result = []
+                intents = self._intents(db)
+                rows = db.execute(
+                    "SELECT at,username,event FROM identity_audit WHERE tenant=? AND at>=? "
+                    "AND (event LIKE 'q32:request:%' OR event LIKE 'q32:review:%') ORDER BY id DESC",
+                    (p.tenant, now-AUDIT_TTL))
+                for row in rows:
+                    fields = row["event"].split(":")
+                    request = fields[1] == "request"
+                    identifier = fields[3] if request else fields[2]
+                    item = intents.get((p.tenant, identifier))
+                    if item is None:
+                        raise Unavailable()
+                    if _operation(item["code"]).module != module:
+                        continue
+                    result.append({"momento_unix": row["at"], "usuario_demo": row["username"],
+                                   "intencao_demo": identifier,
+                                   "evento": "solicitacao" if request else "decisao",
+                                   "estado": "pending" if request else fields[3]})
+                    if len(result) == 100:
+                        break
+            self._audit(db, now, p.tenant, p.user,
+                        "rbac:" + module + ":auditar:" + ("permitido" if result is not None else "negado"))
+        if result is None:
+            raise Forbidden()
+        return {"eventos": result, "dados_sinteticos": True,
+                "execucao_operacional": False, "autorizacao_de_execucao": False,
+                "producao_autorizada": False}
 
     def check_contract(self, token, method, path, command=None):
         """Check identity and role compatibility; returns no capability."""
