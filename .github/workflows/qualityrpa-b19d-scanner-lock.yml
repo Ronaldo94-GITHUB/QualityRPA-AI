@@ -1,0 +1,36 @@
+name: QualityRPA B19-D scanner lock discovery
+
+on:
+  push:
+    branches:
+      - lab/qualityrpa-b19d-scanner-lock
+
+permissions:
+  contents: read
+
+jobs:
+  scanner-lock:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: tools/b19a
+    steps:
+      - name: Checkout read only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Native pinned Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12.10'
+          architecture: x64
+      - name: Shared resolver policy checks
+        run: python -m unittest discover -s scripts -p test_resolve_candidate_locks.py -v
+      - name: Discover scanner wheel lock without installing scanner
+        run: python scripts/resolve_scanner_candidate.py --execute
+      - name: Release gates stay blocked
+        if: always()
+        run: |
+          echo 'STAGING_DEPLOYMENT=BLOCKED'
+          echo 'PRODUCTION_PROMOTION=BLOCKED'
