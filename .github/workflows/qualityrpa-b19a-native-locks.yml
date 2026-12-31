@@ -37,6 +37,7 @@ jobs:
         with:
           python-version: '3.12.10'
           architecture: x64
+      # Scoped .gitattributes preserves the byte-pinned policy inputs on Windows.
       - name: Resolver policy tests
         run: python -m unittest discover -s scripts -p test_resolve_candidate_locks.py -v
       - name: Resolve real wheels, validate PyPI hashes, replay offline

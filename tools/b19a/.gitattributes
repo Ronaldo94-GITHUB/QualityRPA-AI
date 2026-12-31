@@ -1,0 +1,2 @@
+# Preserve byte-pinned policy files on native Windows checkouts.
+* text eol=lf
