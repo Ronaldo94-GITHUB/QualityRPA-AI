@@ -1,0 +1,46 @@
+name: QualityRPA B19-A native lock lab
+
+on:
+  push:
+    branches:
+      - lab/qualityrpa-b19a-native-locks
+    paths:
+      - '.github/workflows/qualityrpa-b19a-native-locks.yml'
+      - 'tools/b19a/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qualityrpa-b19a-native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  resolve:
+    name: Native lock candidate (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    defaults:
+      run:
+        working-directory: tools/b19a
+    steps:
+      - name: Checkout read-only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Configure pinned native interpreter
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12.10'
+          architecture: x64
+      - name: Resolver policy tests
+        run: python -m unittest discover -s scripts -p test_resolve_candidate_locks.py -v
+      - name: Resolve real wheels, validate PyPI hashes, replay offline
+        run: python scripts/resolve_candidate_locks.py --execute --output evidence
+      - name: Candidate evidence, no artifact storage
+        if: always()
+        run: python -c "from pathlib import Path; p=Path('evidence'); print('PRODUCTION_GATE=BLOCKED'); print('REPORT_BEGIN'); print((p/'report.json').read_text(encoding='utf-8') if (p/'report.json').is_file() else 'NO_REPORT'); print('REPORT_END'); [print('LOCK_BEGIN '+f.name+'\\n'+f.read_text(encoding='utf-8')+'LOCK_END') for f in p.glob('*.txt')]; print('RESOLUTION_TAIL'); print((p/'resolution.log').read_text(encoding='utf-8',errors='replace')[-12000:] if (p/'resolution.log').is_file() else 'NO_LOG')"
