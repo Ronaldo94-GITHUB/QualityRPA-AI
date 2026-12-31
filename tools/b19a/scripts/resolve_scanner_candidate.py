@@ -6,7 +6,8 @@ import tempfile
 import venv
 import resolve_candidate_locks as r
 
-DIRECT = {"pip-audit": "2.10.1"}
+DIRECT = {"pip-audit": "2.10.1", "pip": "26.3.1"}
+BOOTSTRAP_SHA256 = "5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb"
 
 def scan_metadata(folder, fetch=r.release_metadata):
     packages={}
@@ -15,8 +16,10 @@ def scan_metadata(folder, fetch=r.release_metadata):
         if not path.is_file():
             raise ValueError("UNEXPECTED_DIRECTORY")
         name,ver=r.wheel_identity(path)
-        if name in packages or name=="pip":
-            raise ValueError("DUPLICATE_OR_BOOTSTRAP_IN_SCANNER")
+        if name in packages:
+            raise ValueError("DUPLICATE_SCANNER_PACKAGE")
+        if name=="pip" and (ver!=DIRECT["pip"] or r.digest(path)!=BOOTSTRAP_SHA256):
+            raise ValueError("BOOTSTRAP_PIN_DRIFT")
         data=fetch(name,ver)
         packages[name]=r.verify_published(path,name,ver,data)
         vulns=data.get("vulnerabilities")
@@ -53,7 +56,7 @@ def main():
             report["bootstrap"]=r.verify_published(files[0],"pip","26.3.1",r.release_metadata("pip","26.3.1"))
             r.pip_run(py,["install","--no-index","--find-links",boot,"--only-binary=:all:","--require-hashes","--no-deps","-r",r.ROOT/"ci/pip-bootstrap.txt"],log)
             wheels=work/"wheels";wheels.mkdir()
-            r.pip_run(py,["download","--index-url",r.INDEX,"--only-binary=:all:","--dest",wheels,"pip-audit==2.10.1"],log)
+            r.pip_run(py,["download","--index-url",r.INDEX,"--only-binary=:all:","--dest",wheels,"pip-audit==2.10.1","pip==26.3.1"],log)
             lock,packages,findings=scan_metadata(wheels)
             lockpath=work/"scanner-lock.txt";lockpath.write_text(lock,encoding="utf-8",newline="\n")
             offline=work/"offline";offline.mkdir()
