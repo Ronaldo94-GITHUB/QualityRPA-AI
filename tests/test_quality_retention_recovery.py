@@ -1,3 +1,4 @@
+from contextlib import closing
 import base64
 from dataclasses import replace
 from datetime import date
@@ -63,7 +64,7 @@ class RecoveryEvidenceTests(unittest.TestCase):
         b=store.request_retention(authors["DEMO-B"])
         cls.cutoff=capture(cls.source,cls.audit,store.checkpoint)
         # A private disposable SQLite backup only; no identity backup exported.
-        with sqlite3.connect(cls.source) as src,sqlite3.connect(cls.restored) as dst:
+        with closing(sqlite3.connect(cls.source)) as src, src, closing(sqlite3.connect(cls.restored)) as dst, dst:
             src.backup(dst)
         accept("DEMO-B",b)
         reader.policy_versions["DEMO-A"]=2
@@ -117,7 +118,7 @@ class RecoveryEvidenceTests(unittest.TestCase):
     def test_tampered_restored_audit(self):
         p=Path(self.tmp.name)/"tampered.sqlite"
         shutil.copyfile(self.restored,p)
-        with sqlite3.connect(p) as db:
+        with closing(sqlite3.connect(p)) as db, db:
             db.execute("UPDATE identity_audit SET event='q34r:denied' WHERE event LIKE 'q34r:request:%'")
         with self.assertRaises(Unavailable):
             self.compare(path=p)
@@ -125,7 +126,7 @@ class RecoveryEvidenceTests(unittest.TestCase):
     def test_deleted_audit_event(self):
         p=Path(self.tmp.name)/"deleted.sqlite"
         shutil.copyfile(self.restored,p)
-        with sqlite3.connect(p) as db:
+        with closing(sqlite3.connect(p)) as db, db:
             db.execute("DELETE FROM audit_chain_tags WHERE id=(SELECT max(id) FROM audit_chain_tags)")
         with self.assertRaises(Unavailable):
             self.compare(path=p)

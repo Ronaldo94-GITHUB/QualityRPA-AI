@@ -1,3 +1,4 @@
+from contextlib import closing
 import base64
 from dataclasses import replace
 from datetime import date
@@ -166,7 +167,7 @@ class RetentionReviewTests(unittest.TestCase):
 
     def test_audit_tamper(self):
         req=self.request()
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("UPDATE identity_audit SET event=replace(event,? ,?) WHERE event LIKE 'q34r:request:%'",(req["digest"],"0"*64))
         with self.assertRaises(Unavailable):
             self.inspect(req)

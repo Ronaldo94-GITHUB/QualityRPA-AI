@@ -1,3 +1,4 @@
+from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import os
@@ -63,13 +64,13 @@ class RecoveryTests(unittest.TestCase):
     def test_sqlite_snapshot_integrity_and_independence(self):
         path=self.root/"identity.sqlite"
         target=self.root/"backup.sqlite"
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db, db:
             db.execute("CREATE TABLE fixture(v TEXT)")
             db.execute("INSERT INTO fixture VALUES ('before')")
         sqlite_snapshot(path,target)
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db, db:
             db.execute("INSERT INTO fixture VALUES ('after')")
-        with sqlite3.connect(target) as db:
+        with closing(sqlite3.connect(target)) as db, db:
             self.assertEqual(db.execute("SELECT v FROM fixture").fetchall(),[("before",)])
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchall(),[("ok",)])
         self.assertEqual(target.stat().st_mode & 0o777,0o600)

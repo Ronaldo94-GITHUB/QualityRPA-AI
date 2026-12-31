@@ -40,6 +40,9 @@ jobs:
           .venv/Scripts/python.exe -m unittest discover -s tests -p test_security_audit_reporting.py -v
           .venv/Scripts/python.exe -m unittest discover -s tests -p test_ci_supply_chain.py -v
           .venv/Scripts/python.exe -m scripts.ci_supply_chain
+      - name: Targeted SQLite connection lifecycle and retention regressions
+        run: |
+          .venv/Scripts/python.exe -m pytest tests/test_b19_r1_sqlite_lifecycle.py tests/test_quality_retention_recovery.py tests/test_quality_retention_review.py::RetentionReviewTests::test_audit_tamper -q
       - name: Audit verified scanner, project packages and reachable Git history
         run: .venv/Scripts/python.exe -m scripts.local_security_audit
       - name: Confirm repository and release gates

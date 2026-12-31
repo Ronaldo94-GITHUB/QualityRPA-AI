@@ -350,6 +350,17 @@ def main():
         if label == "DEPENDENCIES":
             for finding in result["findings"][:30]:
                 print(json.dumps(finding, ensure_ascii=True))
+    # Classify path scope without publishing location, commit, line or matched value.
+    history_scope = {"test_path": 0, "non_test_path": 0, "unknown": 0}
+    for item in history["findings"]:
+        path = item.get("file", "").replace("\\", "/")
+        if not path or path.startswith("/") or ".." in path.split("/"):
+            history_scope["unknown"] += 1
+        elif path.startswith("tests/"):
+            history_scope["test_path"] += 1
+        else:
+            history_scope["non_test_path"] += 1
+    print("HISTORY_SCOPE_JSON=" + json.dumps(history_scope, sort_keys=True))
     print("PROJECT_UNCHANGED=" + ("PASS" if unchanged else "FAIL"))
     print("REDACTED_REPORT=" + str(target))
     status = [deps["status"], current["status"], history["status"]]
