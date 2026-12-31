@@ -37,6 +37,7 @@ jobs:
       - name: Validate scanner lock and reporting policy
         run: |
           .venv/Scripts/python.exe -m unittest discover -s tests -p test_b19d_scanner_lock.py -v
+          .venv/Scripts/python.exe -m unittest discover -s tests -p test_b19d_history_profile.py -v
           .venv/Scripts/python.exe -m unittest discover -s tests -p test_security_audit_reporting.py -v
           .venv/Scripts/python.exe -m unittest discover -s tests -p test_ci_supply_chain.py -v
           .venv/Scripts/python.exe -m scripts.ci_supply_chain

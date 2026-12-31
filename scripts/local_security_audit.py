@@ -1,4 +1,5 @@
 """Read-only local audit of the project venv and available Git history."""
+import ast
 import hashlib
 import importlib.metadata
 import json
@@ -293,6 +294,52 @@ def outcome(func):
         return {"status": "INCOMPLETE", "reason": "TOOL_OR_IO_ERROR", "findings": []}
 
 
+def fixture_profile(source, line):
+    """Fixed enum only. No source, literal, digest, line, or filename in output."""
+    if type(line) is not int or line < 1 or len(source) > 1024 * 1024:
+        return "unclassified"
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError, TypeError):
+        return "unclassified"
+    in_test = any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                  and n.name.startswith("test_") and n.lineno <= line <= (n.end_lineno or n.lineno)
+                  for n in ast.walk(tree))
+    literals = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant)
+                and isinstance(n.value, str) and n.lineno <= line <= (n.end_lineno or n.lineno)]
+    if len(literals) != 1:
+        return "multiple_or_no_literals"
+    value = literals[0]
+    labeled = re.match(r"(?i)^(?:synthetic|fixture|demo|test-only|dummy|placeholder|example)[-_ :]", value)
+    repeated = len(value) >= 16 and len(set(value)) <= 2
+    if labeled or repeated:
+        return "fixture_shaped_literal_in_test" if in_test else "fixture_shaped_literal_outside_test_function"
+    return "literal_not_proven_synthetic"
+
+
+def historical_fixture_profile(repo, item):
+    # Read only an exact historical Python test blob, bounded before retrieval.
+    # Never echo raw source or the identifying metadata.
+    path = item.get("file", "").replace("\\", "/")
+    commit = item.get("commit", "")
+    if (not re.fullmatch(r"tests/[A-Za-z0-9_/.-]+\.py", path)
+            or ".." in path.split("/") or not re.fullmatch(r"[0-9a-f]{40}", commit)):
+        return "unclassified"
+    if item.get("rule") != "generic-api-key":
+        return "other_rule_review_required"
+    try:
+        ref = commit + ":" + path
+        size = int(git(repo, "cat-file", "-s", ref).decode("ascii").strip())
+        if not 0 < size <= 1024 * 1024:
+            return "unclassified"
+        source = git(repo, "show", ref)
+        if len(source) != size:
+            return "unclassified"
+        return fixture_profile(source, item.get("line"))
+    except (AuditError, OSError, ValueError, UnicodeError, subprocess.SubprocessError):
+        return "unclassified"
+
+
 def main():
     repo = Path(__file__).resolve().parents[1]
     if platform.system() != "Windows" or platform.machine().lower() not in {"amd64", "x86_64"}:
@@ -361,6 +408,12 @@ def main():
         else:
             history_scope["non_test_path"] += 1
     print("HISTORY_SCOPE_JSON=" + json.dumps(history_scope, sort_keys=True))
+    profiles = {}
+    for item in history["findings"]:
+        profile = historical_fixture_profile(repo, item)
+        profiles[profile] = profiles.get(profile, 0) + 1
+    print("HISTORY_FIXTURE_PROFILE_JSON=" + json.dumps(profiles, sort_keys=True))
+    # Classification is diagnostic only; findings and scanner gate are unchanged.
     print("PROJECT_UNCHANGED=" + ("PASS" if unchanged else "FAIL"))
     print("REDACTED_REPORT=" + str(target))
     status = [deps["status"], current["status"], history["status"]]
