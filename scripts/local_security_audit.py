@@ -16,8 +16,11 @@ from urllib.request import urlopen
 import venv
 import zipfile
 from packaging.version import Version
+from scripts.verify_hashed_lock import rows as lock_rows
 
 PIP_AUDIT_VERSION = "2.10.1"
+PIP_AUDIT_LOCK_SHA256 = "60d0f368d1ebd9e8dcfb401d6c77bf22108cf147db636158fbcdf1aafc43258b"
+PIP_BOOTSTRAP_LOCK_SHA256 = "d23b3fd623be76cd574edcc29775bebb584dad5a0918703934bf9e1a5bf5bd8e"
 GITLEAKS_VERSION = "8.30.1"
 GITLEAKS_ARCHIVE = "gitleaks_8.30.1_windows_x64.zip"
 GITLEAKS_SIZE = 8438883
@@ -30,6 +33,7 @@ EXPECTED_BRANCHES = {
     "development/qualityrpa-v2", "development/qualityrpa-v3",
     "security/qualityrpa-ind27a-audit-integrity", "security/qualityrpa-ind31a-prep",
     "design/qualityrpa-ind32a-pilot",
+    "lab/qualityrpa-b19d-audit",
 }
 
 
@@ -177,22 +181,61 @@ def scanner_evidence(head, installed, deps, current, history, unchanged):
             "reachable_git_history": {"status": history["status"], "findings": len(history["findings"])}}
 
 
+def scanner_lock_inventory(repo):
+    repo = Path(repo)
+    lock = repo / "ci/locks/scanner-windows-x64-py312.txt"
+    boot = repo / "ci/pip-bootstrap.txt"
+    data = lock.read_bytes()
+    bootstrap = boot.read_bytes()
+    if (hashlib.sha256(data).hexdigest() != PIP_AUDIT_LOCK_SHA256
+            or hashlib.sha256(bootstrap).hexdigest() != PIP_BOOTSTRAP_LOCK_SHA256):
+        raise AuditError("SCANNER_OR_BOOTSTRAP_LOCK_DRIFT")
+    pinned = lock_rows(data.decode("utf-8"), hashed=True)
+    base = lock_rows(bootstrap.decode("utf-8"), hashed=True)
+    if (len(pinned) != 29 or set(base) != {"pip"} or pinned.get("pip") != base["pip"]
+            or pinned.get("pip-audit", (None,))[0] != PIP_AUDIT_VERSION):
+        raise AuditError("SCANNER_LOCK_COVERAGE_MISMATCH")
+    return lock, boot, {name: version for name, (version, _) in pinned.items()}
+
+
 def audit_dependencies(work, site_packages, installed):
+    repo = Path(__file__).resolve().parents[1]
+    lock, boot, expected = scanner_lock_inventory(repo)
     auditor = work / "audit-venv"
     venv.EnvBuilder(with_pip=True).create(auditor)
     py = auditor / "Scripts" / "python.exe"
-    install = run([py, "-m", "pip", "--isolated", "install", "--disable-pip-version-check",
-                   "--index-url", "https://pypi.org/simple", "pip-audit==" + PIP_AUDIT_VERSION],
-                  work, 600)
-    if install.returncode:
-        raise AuditError("PIP_AUDIT_INSTALL_FAILED")
-    report = work / "dependency-report.json"
-    result = run([py, "-m", "pip_audit", "--path", site_packages, "--strict",
-                  "--vulnerability-service", "pypi", "--format", "json",
-                  "--progress-spinner", "off", "--output", report], work, 900)
-    if not report.is_file():
-        raise AuditError("PIP_AUDIT_NO_REPORT")
-    return parse_pip_report(json.loads(report.read_text(encoding="utf-8")), installed, result.returncode)
+    common = [py, "-m", "pip", "--isolated", "install", "--disable-pip-version-check",
+              "--no-input", "--no-cache-dir", "--index-url", "https://pypi.org/simple",
+              "--only-binary=:all:", "--require-hashes"]
+    if run(common + ["--no-deps", "-r", boot], work, 600).returncode:
+        raise AuditError("SCANNER_BOOTSTRAP_INSTALL_FAILED")
+    if run(common + ["-r", lock], work, 600).returncode:
+        raise AuditError("SCANNER_LOCKED_INSTALL_FAILED")
+    auditor_site = auditor / "Lib" / "site-packages"
+    if inventory(auditor_site) != expected:
+        raise AuditError("SCANNER_INSTALLED_INVENTORY_MISMATCH")
+    if run([py, "-m", "pip", "check"], work, 60).returncode:
+        raise AuditError("SCANNER_PIP_CHECK_FAILED")
+    print("SCANNER_LOCKED_INVENTORY=" + str(len(expected)), flush=True)
+    print("SCANNER_LOCK_SHA256=PASS", flush=True)
+
+    def scan(target, inventory_expected, output):
+        result = run([py, "-m", "pip_audit", "--path", target, "--strict",
+                      "--vulnerability-service", "pypi", "--format", "json",
+                      "--progress-spinner", "off", "--output", output], work, 900)
+        if not output.is_file():
+            raise AuditError("PIP_AUDIT_NO_REPORT")
+        return parse_pip_report(json.loads(output.read_text(encoding="utf-8")), inventory_expected, result.returncode)
+
+    self_scan = scan(auditor_site, expected, work / "scanner-self.json")
+    print("SCANNER_SELF_VULNERABILITY_STATUS=" + self_scan["status"], flush=True)
+    print("SCANNER_SELF_PACKAGES_SCANNED=" + str(self_scan["packages_scanned"]), flush=True)
+    if self_scan["status"] != "PASS":
+        # CVE identifiers are public. Do not emit tool output or raw secret material.
+        for finding in self_scan["findings"][:30]:
+            print(json.dumps(finding, ensure_ascii=True))
+        raise AuditError("SCANNER_SELF_AUDIT_REVIEW_REQUIRED")
+    return scan(site_packages, installed, work / "dependency-report.json")
 
 
 def copy_tracked_files(repo, snapshot):
@@ -303,8 +346,10 @@ def main():
         print(f"{label}_FINDINGS={len(result['findings'])}")
         if result.get("reason"):
             print(f"{label}_REASON={result['reason']}")
-        for finding in result["findings"][:30]:
-            print(json.dumps(finding, ensure_ascii=True))
+        # Public CI: secret finding paths/commit identifiers remain in the redacted local report only.
+        if label == "DEPENDENCIES":
+            for finding in result["findings"][:30]:
+                print(json.dumps(finding, ensure_ascii=True))
     print("PROJECT_UNCHANGED=" + ("PASS" if unchanged else "FAIL"))
     print("REDACTED_REPORT=" + str(target))
     status = [deps["status"], current["status"], history["status"]]

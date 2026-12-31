@@ -1,0 +1,50 @@
+name: QualityRPA B19-D - verified scanner audit
+on:
+  push:
+    branches:
+      - lab/qualityrpa-b19d-audit
+permissions:
+  contents: read
+concurrency:
+  group: qualityrpa-b19d-audit-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  security-windows:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Full reachable checkout read only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Native pinned Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12.10'
+          architecture: x64
+      - name: Install verified project inventory
+        run: |
+          python -m scripts.verify_hashed_lock ci/locks/windows-x64-py312.txt
+          python -m venv .venv
+          .venv/Scripts/python.exe -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps --require-hashes -r ci/pip-bootstrap.txt
+          .venv/Scripts/python.exe -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --require-hashes -r ci/locks/windows-x64-py312.txt
+          .venv/Scripts/python.exe -m pip check
+          .venv/Scripts/python.exe -m scripts.verify_hashed_lock ci/locks/windows-x64-py312.txt --installed
+      - name: Validate scanner lock and reporting policy
+        run: |
+          .venv/Scripts/python.exe -m unittest discover -s tests -p test_b19d_scanner_lock.py -v
+          .venv/Scripts/python.exe -m unittest discover -s tests -p test_security_audit_reporting.py -v
+          .venv/Scripts/python.exe -m unittest discover -s tests -p test_ci_supply_chain.py -v
+          .venv/Scripts/python.exe -m scripts.ci_supply_chain
+      - name: Audit verified scanner, project packages and reachable Git history
+        run: .venv/Scripts/python.exe -m scripts.local_security_audit
+      - name: Confirm repository and release gates
+        if: always()
+        run: |
+          test -z "$(git status --porcelain)"
+          echo 'STAGING_DEPLOYMENT=BLOCKED'
+          echo 'PRODUCTION_PROMOTION=BLOCKED'

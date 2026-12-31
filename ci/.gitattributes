@@ -1,0 +1,2 @@
+# Preserve the reviewed pip bootstrap lock bytes.
+pip-bootstrap.txt text eol=lf

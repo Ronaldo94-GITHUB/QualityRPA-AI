@@ -29,6 +29,7 @@ class SupplyChainTest(unittest.TestCase):
             "security/qualityrpa-ind27a-audit-integrity",
             "security/qualityrpa-ind31a-prep",
             "design/qualityrpa-ind32a-pilot",
+            "lab/qualityrpa-b19d-audit",
         })
         result = parse_gitleaks_report([{"RuleID":"generic-api-key", "File":"tests/fixture.py"}], FINDINGS_EXIT)
         self.assertEqual(result["status"], "REVIEW_REQUIRED")
