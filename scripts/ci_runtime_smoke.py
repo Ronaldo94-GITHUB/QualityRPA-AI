@@ -768,7 +768,7 @@ def verify(base, key):
 
 
 
-def main():
+def main(after_verify=None):
     root = Path(__file__).resolve().parents[1]
     key = secrets.token_urlsafe(48)
     with TemporaryDirectory(prefix="qualityrpa-smoke-") as tmp:
@@ -824,6 +824,8 @@ def main():
             else:
                 raise RuntimeError("Runtime startup timed out")
             verify(base, key)
+            if after_verify is not None:
+                after_verify(base, key)
         finally:
             if proc.poll() is None:
                 proc.terminate()
