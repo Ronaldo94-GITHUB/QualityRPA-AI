@@ -2,6 +2,7 @@ name: QualityRPA B19-G - authenticated Zero Trust browser laboratory
 on:
   push:
     branches:
+      - lab/qualityrpa-b19h-consolidated-ci
       - lab/qualityrpa-b19g-identity-browser-ci
 permissions:
   contents: read

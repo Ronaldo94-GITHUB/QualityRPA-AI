@@ -3,6 +3,7 @@ name: QualityRPA B19-B R2 - supported Linux server and Windows client
 on:
   push:
     branches:
+      - lab/qualityrpa-b19h-consolidated-ci
       - lab/qualityrpa-b19b-linux-server
       - lab/qualityrpa-b19e-reconciled
 

@@ -2,6 +2,7 @@ name: QualityRPA B19-D - verified scanner audit
 on:
   push:
     branches:
+      - lab/qualityrpa-b19h-consolidated-ci
       - lab/qualityrpa-b19d-audit
       - lab/qualityrpa-b19e-reconciled
 permissions:

@@ -3,6 +3,7 @@ name: QualityRPA IND32 - disposable quality pilot
 on:
   push:
     branches:
+      - lab/qualityrpa-b19h-consolidated-ci
       - design/qualityrpa-ind32a-pilot
       - lab/qualityrpa-b19b-integrated-ci
       - lab/qualityrpa-b19b-linux-server

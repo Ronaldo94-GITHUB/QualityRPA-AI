@@ -2,6 +2,7 @@ name: QualityRPA B19-F - real browser loopback laboratory
 on:
   push:
     branches:
+      - lab/qualityrpa-b19h-consolidated-ci
       - lab/qualityrpa-b19f-browser-ci
 permissions:
   contents: read
