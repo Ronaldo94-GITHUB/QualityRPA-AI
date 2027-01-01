@@ -19,3 +19,10 @@ Candidate only; no merge into original branches, no deploy, no real data.
 
 STAGING_DEPLOYMENT=BLOCKED
 PRODUCTION_PROMOTION=BLOCKED
+
+
+## R1: exact scanner branch precheck
+- Run 53159656723 at de042df4760f8332d040e28e4314dcf8fe8276d8: Windows scanner tooling policy and targeted SQLite regression passed (12 tests and 3 subtests). The actual audit exited 3 before scanning (PRECHECK_OR_IO_FAILED).
+- Code inspection identified the exact B19-E branch missing from EXPECTED_BRANCHES. Add only the exact B19-E ref; retain clean checkout and complete Git history requirements. Do not approve the preparation branch, glob patterns, dirty checkouts, or detached HEADs.
+- Existing historical finding is unresolved. Neither the new branch allowlist nor an offline regression can classify it as benign or clear the scanner gate.
+- Re-run the scanner and all required workflows on the promoted B19-E R1 head. No deployment authorization.

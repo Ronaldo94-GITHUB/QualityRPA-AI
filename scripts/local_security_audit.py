@@ -35,6 +35,7 @@ EXPECTED_BRANCHES = {
     "security/qualityrpa-ind27a-audit-integrity", "security/qualityrpa-ind31a-prep",
     "design/qualityrpa-ind32a-pilot",
     "lab/qualityrpa-b19d-audit",
+    "lab/qualityrpa-b19e-reconciled",
 }
 
 
@@ -340,15 +341,20 @@ def historical_fixture_profile(repo, item):
         return "unclassified"
 
 
-def main():
-    repo = Path(__file__).resolve().parents[1]
-    if platform.system() != "Windows" or platform.machine().lower() not in {"amd64", "x86_64"}:
-        raise AuditError("WINDOWS_X64_REQUIRED")
+def verified_checkout_head(repo):
+    """Require an exact reviewed branch, clean worktree and complete history."""
     if (git(repo, "branch", "--show-current").decode().strip() not in EXPECTED_BRANCHES
             or git(repo, "status", "--porcelain")
             or git(repo, "rev-parse", "--is-shallow-repository").decode().strip() != "false"):
         raise AuditError("REPOSITORY_NOT_CLEAN_OR_SHALLOW")
-    head = git(repo, "rev-parse", "HEAD").decode().strip()
+    return git(repo, "rev-parse", "HEAD").decode().strip()
+
+
+def main():
+    repo = Path(__file__).resolve().parents[1]
+    if platform.system() != "Windows" or platform.machine().lower() not in {"amd64", "x86_64"}:
+        raise AuditError("WINDOWS_X64_REQUIRED")
+    head = verified_checkout_head(repo)
     site_packages = Path(sysconfig.get_path("purelib")).resolve()
     if sys.prefix == sys.base_prefix or not site_packages.is_relative_to((repo / ".venv").resolve()):
         raise AuditError("USE_PROJECT_VENV")

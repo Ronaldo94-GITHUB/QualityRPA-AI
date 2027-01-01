@@ -1,6 +1,7 @@
 import tempfile
 import subprocess
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from scripts.ci_supply_chain import (
     EvidenceError, inventory, requirements_from_text, scan_source, audit_repo, tracked_python_paths, canonical_source_sha256,
@@ -30,9 +31,33 @@ class SupplyChainTest(unittest.TestCase):
             "security/qualityrpa-ind31a-prep",
             "design/qualityrpa-ind32a-pilot",
             "lab/qualityrpa-b19d-audit",
+            "lab/qualityrpa-b19e-reconciled",
         })
         result = parse_gitleaks_report([{"RuleID":"generic-api-key", "File":"tests/fixture.py"}], FINDINGS_EXIT)
         self.assertEqual(result["status"], "REVIEW_REQUIRED")
+
+    def test_scanner_checkout_accepts_exact_reconciled_branch(self):
+        from scripts.local_security_audit import verified_checkout_head
+        repo = Path(".")
+        responses = [b"lab/qualityrpa-b19e-reconciled\n", b"", b"false\n", HEAD.encode()]
+        with patch("scripts.local_security_audit.git", side_effect=responses) as git:
+            self.assertEqual(verified_checkout_head(repo), HEAD)
+            self.assertEqual(git.call_count, 4)
+
+    def test_scanner_checkout_retains_negative_preconditions(self):
+        from scripts.local_security_audit import AuditError, verified_checkout_head
+        cases = {
+            "unreviewed": [b"lab/unreviewed\n"],
+            "prefix_collision": [b"lab/qualityrpa-b19e-reconciled-extra\n"],
+            "detached": [b"\n"],
+            "dirty": [b"lab/qualityrpa-b19e-reconciled\n", b" M app/demo.py\n"],
+            "shallow": [b"lab/qualityrpa-b19e-reconciled\n", b"", b"true\n"],
+        }
+        for case, responses in cases.items():
+            with self.subTest(case=case), patch("scripts.local_security_audit.git", side_effect=responses) as git:
+                with self.assertRaisesRegex(AuditError, "REPOSITORY_NOT_CLEAN_OR_SHALLOW"):
+                    verified_checkout_head(Path("."))
+                self.assertEqual(git.call_count, len(responses))
 
     def test_historical_identity_fixture_is_not_exempted(self):
         from scripts.local_security_audit import parse_gitleaks_report, FINDINGS_EXIT
