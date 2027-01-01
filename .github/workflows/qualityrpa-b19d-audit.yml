@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - lab/qualityrpa-b19d-audit
+      - lab/qualityrpa-b19e-reconciled
 permissions:
   contents: read
 concurrency:

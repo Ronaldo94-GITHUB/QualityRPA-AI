@@ -5,6 +5,8 @@ on:
     branches:
       - design/qualityrpa-ind32a-pilot
       - lab/qualityrpa-b19b-integrated-ci
+      - lab/qualityrpa-b19b-linux-server
+      - lab/qualityrpa-b19e-reconciled
 
 permissions:
   contents: read

@@ -1,0 +1,109 @@
+name: QualityRPA B19-B R2 - supported Linux server and Windows client
+
+on:
+  push:
+    branches:
+      - lab/qualityrpa-b19b-linux-server
+      - lab/qualityrpa-b19e-reconciled
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qualityrpa-b19b-r2-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regression:
+    name: Full Linux server regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            python: .venv/bin/python
+            lock: ci/locks/linux-x64-py312.txt
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout read only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Native Python 3.12.10 x64
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12.10'
+          architecture: x64
+      - name: Validate reviewed lock and install exclusively hashed wheels
+        run: |
+          python -m scripts.verify_hashed_lock "${{ matrix.lock }}"
+          python -m venv .venv
+          "${{ matrix.python }}" -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps --require-hashes -r ci/pip-bootstrap.txt
+          "${{ matrix.python }}" -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --require-hashes -r "${{ matrix.lock }}"
+          "${{ matrix.python }}" -m pip check
+          "${{ matrix.python }}" -m scripts.verify_hashed_lock "${{ matrix.lock }}" --installed
+      - name: SBOM and targeted AST security policy
+        run: |
+          "${{ matrix.python }}" -m scripts.ci_supply_chain
+      - name: Compile and full Python regression
+        run: |
+          "${{ matrix.python }}" -m compileall -q app scripts tests
+          "${{ matrix.python }}" -m pytest tests -q
+      - name: Frontend fixture regression
+        run: node scripts/portal_frontend_smoke.js
+      - name: Real disposable loopback runtime smoke suites
+        run: |
+          "${{ matrix.python }}" scripts/ci_runtime_smoke.py
+          "${{ matrix.python }}" scripts/ci_identity_smoke.py
+          "${{ matrix.python }}" scripts/ci_mfa_smoke.py
+          "${{ matrix.python }}" scripts/ci_rbac_smoke.py
+          "${{ matrix.python }}" scripts/ci_zero_trust_smoke.py
+      - name: Preserve repository and explicit release gates
+        if: always()
+        run: |
+          test -z "$(git status --porcelain)"
+          echo 'SCANNER_GATE=SEPARATE_AUDIT_REQUIRED_SAME_HEAD'
+          echo 'STAGING_DEPLOYMENT=BLOCKED'
+          echo 'PRODUCTION_PROMOTION=BLOCKED'
+
+  windows-client-fixtures:
+    name: Windows client frontend fixtures (not browser E2E)
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - name: Checkout read only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Frontend fixture regression
+        run: node scripts/portal_frontend_smoke.js
+      - name: Preserve release gates
+        if: always()
+        shell: bash
+        run: |
+          test -z "$(git status --porcelain)"
+          echo 'WINDOWS_NATIVE_SERVER=NOT_CERTIFIED'
+          echo 'REAL_BROWSER_E2E=PENDING_STAGING'
+          echo 'PRODUCTION_PROMOTION=BLOCKED'
+
+  postgres-rls:
+    name: Disposable PostgreSQL RLS
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout read only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Real PostgreSQL local socket isolation
+        run: python3 scripts/ci_postgres_rls.py
+      - name: Preserve original checkout
+        if: always()
+        run: |
+          test -z "$(git status --porcelain)"
+          echo 'STAGING_DEPLOYMENT=BLOCKED'
+          echo 'PRODUCTION_PROMOTION=BLOCKED'
