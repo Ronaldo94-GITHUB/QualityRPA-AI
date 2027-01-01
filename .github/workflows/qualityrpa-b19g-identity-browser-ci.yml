@@ -1,0 +1,56 @@
+name: QualityRPA B19-G - authenticated Zero Trust browser laboratory
+on:
+  push:
+    branches:
+      - lab/qualityrpa-b19g-identity-browser-ci
+permissions:
+  contents: read
+concurrency:
+  group: qualityrpa-b19g-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  browser-lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout read only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Native pinned Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12.10'
+          architecture: x64
+      - name: Require runner browser already available
+        shell: bash
+        run: |
+          set -euo pipefail
+          browser="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          test -n "$browser"
+          test -x "$browser"
+          "$browser" --version
+          sha256sum "$(readlink -f "$browser")"
+          printf 'CHROMIUM_EXECUTABLE=%s\n' "$browser" >> "$GITHUB_ENV"
+          node --version
+      - name: Install reviewed project inventory only
+        run: |
+          python -m scripts.verify_hashed_lock ci/locks/linux-x64-py312.txt
+          python -m venv .venv
+          .venv/bin/python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps --require-hashes -r ci/pip-bootstrap.txt
+          .venv/bin/python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --no-deps --require-hashes -r ci/locks/linux-x64-py312.txt
+          .venv/bin/python -m pip check
+          .venv/bin/python -m scripts.verify_hashed_lock ci/locks/linux-x64-py312.txt --installed
+      - name: Boundary unit tests and compile
+        run: |
+          node --test scripts/test_identity_real_browser_cdp.js
+          .venv/bin/python -m unittest discover -s tests -p test_portal_real_browser_boundary.py
+          .venv/bin/python -m compileall -q scripts tests
+      - name: Real synthetic Zero Trust MFA/RBAC browser
+        run: .venv/bin/python -m scripts.identity_real_browser_cdp
+      - name: Preserve source and release gates
+        if: always()
+        run: |
+          test -z "$(git status --porcelain)"
+          echo 'STAGING_DEPLOYMENT=BLOCKED'
+          echo 'PRODUCTION_PROMOTION=BLOCKED'
